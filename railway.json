@@ -1,0 +1,1 @@
+{"$schema":"https://railway.com/railway.schema.json","build":{"buildCommand":"npm --prefix server install","builder":"NIXPACKS"},"deploy":{"healthcheckPath":"/health","healthcheckTimeout":120,"restartPolicyMaxRetries":3,"restartPolicyType":"ON_FAILURE","startCommand":"npm --prefix server start"}}
