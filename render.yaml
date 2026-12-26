@@ -1,0 +1,15 @@
+# G7gram on Render (free tier notes in README.md)
+services:
+  - type: web
+    name: g7gram
+    runtime: node
+    plan: free
+    rootDir: server
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      - key: DATABASE_URL
+        sync: false  # paste external Postgres URL (Neon/Supabase) in Render dashboard

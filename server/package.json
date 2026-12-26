@@ -1,0 +1,1 @@
+{"dependencies":{"pg":"^8.23.1","ws":"^8.18.0"},"description":"G7gram original messaging prototype server (not Telegram)","engines":{"node":">=18"},"main":"server.js","name":"g7gram-server","private":true,"scripts":{"start":"node server.js"},"version":"0.1.0"}

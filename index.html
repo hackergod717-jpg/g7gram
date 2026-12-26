@@ -1,0 +1,587 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>G7gram</title>
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<style>
+:root{--bg:#eef2f7;--panel:#fff;--text:#14202e;--muted:#71808f;--line:#e3e9f0;--blue:#2296d8;--grad:linear-gradient(135deg,#0ea5e9,#2563eb 55%,#14b8a6);--mine:#d9f2e3;--theirs:#fff;--input:#f1f5f9;--danger:#dc2626}
+body.dark{--bg:#0e1621;--panel:#17212b;--text:#f2f6fa;--muted:#8b9bab;--line:#243242;--mine:#2b5278;--theirs:#182533;--input:#1e2c3a}
+*{box-sizing:border-box}html,body{height:100%}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif;background:var(--bg);color:var(--text);overflow-x:hidden}
+button,input,textarea,select{font:inherit}button{cursor:pointer;border:0;min-height:44px}
+.hidden{display:none!important}
+/* ---------- login-first ---------- */
+#authView{min-height:100dvh;display:grid;place-items:center;padding:20px;background:var(--grad)}
+.authcard{background:var(--panel);color:var(--text);border-radius:24px;padding:26px 22px;width:100%;max-width:430px;box-shadow:0 18px 50px #0004;max-height:96dvh;overflow:auto}
+.authcard .hero{text-align:center;padding:4px 0 8px}.authcard .hero img{width:96px;height:96px;border-radius:26px}
+.authtabs{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:14px 0 4px}
+.authtabs button{background:var(--input);color:var(--muted);border-radius:12px;padding:12px;font-weight:800}
+.authtabs button.on{background:var(--grad);color:#fff}
+.err{background:#fee2e2;color:#991b1b;border-radius:12px;padding:11px 13px;font-size:14px;line-height:1.7;margin-top:12px}
+body.dark .err{background:#3b1d1d;color:#fca5a5}
+details{margin-top:14px}summary{cursor:pointer;color:var(--muted);font-size:13px;padding:8px 0}
+/* ---------- app shell: phone single-pane, tablet two-pane ---------- */
+.app{height:100dvh;display:flex;background:var(--panel);margin:0 auto}
+#sidebar{width:100%;display:flex;flex-direction:column;min-width:0;background:var(--panel)}
+#mainPane{flex:1;min-width:0;display:none;flex-direction:column;background:var(--bg)}
+body.pane-open #sidebar{display:none}
+body.pane-open #mainPane{display:flex}
+@media (min-width:768px){
+  .app{max-width:1400px;box-shadow:0 0 30px #0002}
+  #sidebar{width:350px;flex:0 0 350px;border-inline-end:1px solid var(--line)}
+  #mainPane{display:flex}
+  body.pane-open #sidebar{display:flex}
+  #backBtn{display:none}
+  .msg{max-width:62%}
+}
+@media (min-width:1024px){#sidebar{width:390px;flex-basis:390px}.msg{max-width:55%}}
+@media (max-width:767px) and (orientation:landscape){.authcard{max-width:560px}.authcard .hero img{width:64px;height:64px}}
+header{display:flex;align-items:center;gap:10px;padding:10px 14px;background:var(--panel);border-bottom:1px solid var(--line)}
+header img{width:40px;height:40px;border-radius:12px}header h1{font-size:20px;margin:0;flex:1}
+.iconbtn{background:var(--input);color:var(--text);width:44px;height:44px;min-height:44px;border-radius:50%;font-size:18px;flex:0 0 44px}
+.search{padding:10px 14px 4px}.search input,.field{width:100%;padding:13px 14px;border:1px solid var(--line);border-radius:14px;background:var(--input);color:var(--text);min-height:48px}
+.actions{display:flex;gap:8px;padding:10px 14px}
+.actions button{flex:1;background:var(--input);color:var(--text);border-radius:12px;padding:11px 6px;font-weight:800;font-size:14px}
+#sideScroll{flex:1;overflow:auto;min-height:0}
+.view{display:none;flex:1;overflow:auto;min-height:0}.view.active{display:block}
+.chatrow{display:flex;gap:12px;align-items:center;padding:12px 14px;border-bottom:1px solid var(--line);cursor:pointer;background:none;width:100%;text-align:right;color:var(--text)}
+.chatrow:hover,.chatrow.sel{background:var(--input)}
+.av{width:52px;height:52px;flex:0 0 52px;border-radius:50%;background:var(--grad);color:#fff;display:grid;place-items:center;font-weight:800;font-size:20px}
+.av.group{background:linear-gradient(135deg,#8b5cf6,#2563eb)}.av.channel{background:linear-gradient(135deg,#f59e0b,#ec4899)}
+.meta{flex:1;min-width:0}.name{font-weight:700;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.last{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14px;margin-top:3px}
+.time{color:var(--muted);font-size:12px;white-space:nowrap}.badge{background:#25c26e;color:#fff;border-radius:99px;min-width:22px;height:22px;display:grid;place-items:center;font-size:12px;padding:0 6px;margin-top:4px}
+.probadge{background:linear-gradient(90deg,#f59e0b,#ec4899);color:#fff;border-radius:99px;font-size:11px;padding:2px 8px}
+.tag{background:var(--input);color:var(--muted);border-radius:99px;font-size:11px;padding:2px 8px}
+nav{display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid var(--line);background:var(--panel)}
+nav button{background:none;color:var(--muted);padding:9px 4px;font-size:13px;min-height:56px}nav button.on{color:var(--blue);font-weight:800}
+.card{margin:14px;padding:16px;border:1px solid var(--line);border-radius:18px;background:var(--panel)}
+.btn{background:var(--grad);color:#fff;padding:13px 18px;border-radius:14px;font-weight:800;width:100%}
+.btn2{background:var(--input);color:var(--text);padding:11px 14px;border-radius:12px;font-weight:700}
+.btnDanger{background:#fee2e2;color:#991b1b;padding:11px 14px;border-radius:12px;font-weight:800}
+body.dark .btnDanger{background:#3b1d1d;color:#fca5a5}
+label{display:block;margin:12px 0 6px;font-weight:700;font-size:14px}
+.small{color:var(--muted);font-size:13px;line-height:1.7}
+.token,.code{direction:ltr;text-align:left;word-break:break-all;background:var(--input);padding:12px;border-radius:12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;white-space:pre-wrap;line-height:1.6;overflow-x:auto}
+.empty{text-align:center;color:var(--muted);padding:34px 22px;line-height:1.9}
+.empty .big{font-size:44px;display:block;margin-bottom:8px}
+.secttl{padding:16px 14px 4px;font-weight:800}
+#placeholder{flex:1;display:grid;place-items:center;text-align:center;color:var(--muted);padding:24px;line-height:1.9}
+#placeholder img{width:110px;height:110px;border-radius:28px;margin-bottom:12px}
+#chatView{display:none;flex-direction:column;flex:1;min-height:0}#chatView.active{display:flex}
+.chathead{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line);background:var(--panel)}
+#msgs{flex:1;overflow:auto;padding:16px 12px;background:var(--bg);display:flex;flex-direction:column;gap:8px;min-height:0}
+.msg{max-width:80%;padding:10px 12px;border-radius:16px;background:var(--theirs);align-self:flex-start;box-shadow:0 1px 2px #0001;line-height:1.6;white-space:pre-wrap;word-break:break-word}
+.msg.mine{align-self:flex-end;background:var(--mine)}
+.msg .sender{display:block;color:var(--blue);font-weight:800;font-size:12.5px;margin-bottom:2px}
+.msg .t{display:block;text-align:left;color:var(--muted);font-size:11px;margin-top:4px}
+.composer{display:flex;gap:8px;padding:10px;border-top:1px solid var(--line);background:var(--panel);align-items:center}
+.composer input{flex:1;padding:13px;border-radius:99px;border:1px solid var(--line);background:var(--input);color:var(--text);min-width:0;min-height:48px}
+.send{background:var(--grad);color:#fff;width:50px;height:50px;min-height:50px;flex:0 0 50px;border-radius:50%;font-size:20px}
+.typing{color:var(--muted);font-size:13px;padding:4px 16px;background:var(--bg)}
+.hero{text-align:center;padding:26px 20px 6px}.hero img{width:104px;height:104px;border-radius:28px}
+.profeat{display:flex;gap:10px;padding:12px 0;border-bottom:1px solid var(--line)}
+.toast{position:fixed;bottom:90px;left:50%;transform:translateX(-50%);background:#111d;color:#fff;padding:11px 18px;border-radius:99px;display:none;z-index:20;max-width:92vw;text-align:center}
+.modal{position:fixed;inset:0;background:#0008;display:none;place-items:center;z-index:15;padding:16px}
+.modal.open{display:grid}.sheet{background:var(--panel);color:var(--text);border-radius:20px;padding:20px;max-width:480px;width:100%;max-height:90dvh;overflow:auto}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1}h2{margin:6px 0 12px}
+.memberpick{display:flex;align-items:center;gap:10px;padding:10px 4px;border-bottom:1px solid var(--line);cursor:pointer;min-height:52px}
+.memberpick input{width:22px;height:22px;flex:0 0 22px}
+#connBar{display:none;background:#fef3c7;color:#92400e;padding:9px 14px;font-size:13.5px;line-height:1.7}
+body.dark #connBar{background:#3a2f12;color:#fcd34d}
+</style>
+</head>
+<body>
+
+<!-- ===== login / register first (no demo people) ===== -->
+<div id="authView" class="hidden">
+  <div class="authcard">
+    <div class="hero"><img src="logo.svg" alt="G7gram"><h2>G7gram</h2>
+      <p class="small">سجّل دخولك أو أنشئ حسابك حتى تبدأ المحادثة.</p></div>
+    <div class="authtabs">
+      <button id="tabLogin" class="on">تسجيل الدخول</button>
+      <button id="tabRegister">حساب جديد</button>
+    </div>
+    <div id="regFields" class="hidden">
+      <label>الاسم الظاهر</label><input class="field" id="regName" placeholder="اسمك" autocomplete="name">
+      <label>اسم المستخدم @handle</label><input class="field" id="regUser" dir="ltr" style="text-align:left" placeholder="username" autocomplete="username">
+    </div>
+    <label>البريد الإلكتروني (Gmail)</label>
+    <input class="field" id="authEmail" type="email" dir="ltr" style="text-align:left" placeholder="you@gmail.com" autocomplete="email">
+    <label>كلمة السر</label>
+    <input class="field" id="authPass" type="password" placeholder="••••••••" autocomplete="current-password">
+    <div style="height:16px"></div>
+    <button class="btn" id="authBtn">تسجيل الدخول</button>
+    <div class="err hidden" id="authErr"></div>
+    <details>
+      <summary>إعدادات متقدمة — رابط الخادم</summary>
+      <p class="small">عادةً لا تحتاج تغيير هذا: التطبيق يستخدم خادم G7gram المضبوط فيه تلقائياً. غيّره فقط إذا أعطاك المطوّر رابطاً آخر.</p>
+      <input class="field" id="serverUrl" dir="ltr" style="text-align:left" placeholder="https://g7gram.onrender.com">
+      <div style="height:8px"></div>
+      <div class="row"><button class="btn2" id="saveServerBtn">حفظ الرابط</button><button class="btn2" id="retryBtn">إعادة المحاولة</button></div>
+      <p class="small" id="serverState"></p>
+    </details>
+    <p class="small">ملاحظة: تأكيد البريد برمز تحقق خطوة لاحقة تحتاج خدمة إرسال بريد.</p>
+  </div>
+</div>
+
+<!-- ===== app ===== -->
+<div class="app hidden" id="appView">
+  <aside id="sidebar">
+    <header>
+      <img src="logo.svg" alt="G7gram">
+      <h1>G7gram <span id="proHead"></span></h1>
+      <span class="small" id="modeLabel"></span>
+      <button class="iconbtn" id="themeBtn" title="الوضع الليلي">🌙</button>
+    </header>
+    <div id="connBar">تعذر الاتصال بالخادم. <button class="btn2" id="connRetry" style="padding:4px 12px;min-height:36px">إعادة المحاولة</button></div>
+    <div class="search"><input id="search" placeholder="🔎 بحث عن محادثة أو مستخدم أو قناة…"></div>
+    <div class="actions">
+      <button id="newGroupBtn">👥 مجموعة جديدة</button>
+      <button id="newChannelBtn">📣 قناة جديدة</button>
+    </div>
+    <div id="sideScroll">
+      <div id="chatList"></div>
+      <div class="secttl">الناس والبوتات</div>
+      <div id="userList"></div>
+      <div class="secttl">قنوات للاكتشاف</div>
+      <div id="channelList"></div>
+    </div>
+    <nav id="bottomNav">
+      <button data-view="chats" class="on">💬<br>المحادثات</button>
+      <button data-view="bots">🤖<br>البوتات</button>
+      <button data-view="pro">⭐<br>Pro</button>
+      <button data-view="me">👤<br>حسابي</button>
+    </nav>
+  </aside>
+
+  <section id="mainPane">
+    <div id="placeholder"><div><img src="logo.svg" alt="G7gram"><div>اختر محادثة أو مجموعة أو قناة من القائمة حتى تبدأ.</div></div></div>
+
+    <section id="chatView">
+      <div class="chathead">
+        <button class="iconbtn" id="backBtn">→</button>
+        <div class="av" id="chatAv" style="width:46px;height:46px;flex-basis:46px">؟</div>
+        <div class="meta"><div class="name" id="chatTitle"></div><div class="small" id="chatSub"></div></div>
+        <button class="btn2" id="infoBtn">معلومات</button>
+      </div>
+      <div id="msgs"></div>
+      <div class="typing" id="typing" style="display:none">يكتب الآن…</div>
+      <div id="channelNote" class="small hidden" style="padding:12px 16px;background:var(--panel);border-top:1px solid var(--line)"></div>
+      <form class="composer" id="composer">
+        <input id="msgInput" placeholder="اكتب رسالة…" autocomplete="off">
+        <button class="send" type="submit" title="إرسال">➤</button>
+      </form>
+    </section>
+
+    <section class="view" id="view-bots">
+      <div class="card">
+        <h2>🤖 صانع بوتات G7gram</h2>
+        <p class="small">اصنع بوتاً خاصاً بك داخل G7gram واحصل على توكن خاص بنظامنا، وتتحكم به من Python. هذا ليس توكن Telegram ولا يتصل بخوادمه.</p>
+        <label>اسم البوت</label><input class="field" id="botName" placeholder="مثال: بوت المساعد">
+        <label>اسم المستخدم (ينتهي بـ bot)</label><input class="field" id="botUser" placeholder="my_helper_bot" dir="ltr" style="text-align:left">
+        <div style="height:12px"></div><button class="btn" id="createBotBtn">إنشاء البوت وتوليد التوكن</button>
+        <div id="newToken"></div>
+      </div>
+      <div class="card"><h2>بوتاتي</h2><div id="myBots"></div></div>
+      <div class="card">
+        <h2>🐍 التحكم ببوتك من Python</h2>
+        <p class="small">1) اصنع البوت وانسخ التوكن. 2) نزّل ملف <b>python/g7gram_bot.py</b> من ملفات المشروع. 3) ضع التوكن ورابط الخادم بأعلى الملف وشغّله: <span dir="ltr">python3 g7gram_bot.py</span>. البوت يطبع Chat ID لكل من يراسله، ويرد على /start و/help و/id و/echo.</p>
+        <div class="code" id="pySnippet"></div>
+        <div style="height:10px"></div>
+        <div class="row"><button class="btn2" id="copyPyBtn">نسخ كود Python</button><button class="btn2" id="copyServerBtn">نسخ رابط الخادم</button></div>
+      </div>
+    </section>
+
+    <section class="view" id="view-pro">
+      <div class="hero"><img src="logo.svg" alt="G7gram"><h2>G7gram Pro ⭐</h2>
+        <p class="small">تصميم وواجهة فقط حالياً — لا يوجد دفع حقيقي في هذه النسخة.</p></div>
+      <div class="card">
+        <div class="profeat">⭐<div><b>شارة Pro</b><div class="small">شارة مميزة بجانب اسمك</div></div></div>
+        <div class="profeat">📁<div><b>ملفات أكبر</b><div class="small">حدود رفع أعلى (لاحقاً)</div></div></div>
+        <div class="profeat">🎨<div><b>ثيمات وأيقونات</b><div class="small">تخصيص إضافي للمظهر</div></div></div>
+        <div class="profeat">🤖<div><b>بوتات أكثر</b><div class="small">عدد أكبر من البوتات وحدود API أعلى</div></div></div>
+        <div style="height:14px"></div>
+        <button class="btn" id="proBtn">تفعيل Pro (تجريبي)</button>
+        <p class="small" id="proState"></p>
+      </div>
+    </section>
+
+    <section class="view" id="view-me">
+      <div class="hero"><img src="logo.svg" alt="G7gram"><h2 id="meName"></h2><div class="small" id="meSub"></div></div>
+      <div class="card"><h2>حسابي</h2><div id="meInfo" class="small"></div>
+        <div style="height:10px"></div>
+        <div class="row"><button class="btn2" id="copyIdBtn">نسخ Chat ID</button><button class="btnDanger" id="logoutBtn">تسجيل الخروج</button></div>
+      </div>
+      <div class="card"><h2>الخادم</h2>
+        <p class="small">التطبيق متصل بخادم G7gram تلقائياً. هذا الإعداد المتقدم فقط إذا تغيّر رابط الخادم.</p>
+        <input class="field" id="serverUrlMe" dir="ltr" style="text-align:left" placeholder="https://g7gram.onrender.com">
+        <div style="height:8px"></div><button class="btn2" style="width:100%" id="saveServerMeBtn">حفظ رابط الخادم وإعادة الاتصال</button>
+      </div>
+    </section>
+  </section>
+</div>
+
+<div class="modal" id="createModal"><div class="sheet">
+  <h2 id="createTitle">مجموعة جديدة</h2>
+  <label id="createNameLabel">اسم المجموعة</label><input class="field" id="createName" placeholder="مثال: أصدقاء G7">
+  <div id="channelFields" class="hidden">
+    <label>اسم مستخدم القناة @handle (اختياري)</label><input class="field" id="createUser" dir="ltr" style="text-align:left" placeholder="my_channel">
+    <label>وصف القناة</label><input class="field" id="createDesc" placeholder="عن شنو هذي القناة؟">
+  </div>
+  <div id="memberPickWrap"><label>اختر الأعضاء</label><div id="memberPick"></div></div>
+  <div style="height:14px"></div>
+  <div class="row"><button class="btn" id="createConfirmBtn">إنشاء</button><button class="btn2" id="createCancelBtn">إلغاء</button></div>
+</div></div>
+
+<div class="modal" id="infoModal"><div class="sheet">
+  <h2 id="infoTitle">معلومات</h2><div id="infoBody" class="small"></div>
+  <div id="infoActions"></div>
+  <div style="height:14px"></div><button class="btn" id="infoCloseBtn">إغلاق</button>
+</div></div>
+<div class="toast" id="toast"></div>
+
+<script>
+'use strict';
+/* =====================================================================
+   إعداد الخادم — عدّل هنا فقط بعد النشر:
+   ضع رابط خدمة Render النهائي بين علامتي التنصيص، مثال:
+   const DEFAULT_SERVER_URL = 'https://g7gram.onrender.com';
+   إذا بقي فارغاً: عند فتح التطبيق من رابط الخادم نفسه يستخدم نفس الرابط
+   تلقائياً (same-origin)، وداخل APK يُستخدم آخر رابط محفوظ من الإعدادات.
+   ===================================================================== */
+const DEFAULT_SERVER_URL = '';
+
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtTime=t=>{try{return new Date(t).toLocaleTimeString('ar',{hour:'2-digit',minute:'2-digit'})}catch{return ''}};
+function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',3400)}
+async function copyText(t){try{await navigator.clipboard.writeText(String(t));toast('تم النسخ ✓')}catch{prompt('انسخ:',String(t))}}
+
+/* ---------- state (v2: no demo people, login first) ---------- */
+const KEY='g7gram_v2';
+let S={theme:'light',serverUrl:'',token:'',me:null};
+try{const old=JSON.parse(localStorage.getItem(KEY)||'null');if(old)S={...S,...old}}catch{}
+if(!S.theme){try{const v1=JSON.parse(localStorage.getItem('g7gram_v1')||'null');if(v1&&v1.theme)S.theme=v1.theme}catch{}}
+function save(){localStorage.setItem(KEY,JSON.stringify(S))}
+const sameOrigin=()=>location.protocol.startsWith('http')?location.origin:'';
+const serverBase=()=>((S.serverUrl||'').trim()||DEFAULT_SERVER_URL||sameOrigin()).replace(/\/+$/,'');
+const me=()=>S.me;
+let currentChat=null, onlineChats=[], onlineUsers=[], onlineChannels=[], ws=null, authMode='login', lastBotToken='';
+async function api(path,opts={}){
+  if(!serverBase())throw new Error('لا يوجد رابط خادم مضبوط بعد. افتح «إعدادات متقدمة — رابط الخادم» وضع رابط خادم G7gram.');
+  let r;
+  try{r=await fetch(serverBase()+path,{...opts,headers:{'Content-Type':'application/json',...(S.token?{Authorization:'Bearer '+S.token}:{})}})}
+  catch(e){throw new Error('تعذر الاتصال بالخادم. تأكد من الإنترنت، وإذا كان الخادم المجاني نائماً انتظر حوالي دقيقة وحاول مجدداً.')}
+  const d=await r.json().catch(()=>({}));
+  if(r.status===401&&S.token){logout(false);throw new Error('انتهت الجلسة، سجّل دخولك مجدداً.')}
+  if(!r.ok)throw new Error(d.error||('HTTP '+r.status));
+  return d;
+}
+const typeLabel=c=>c.type==='group'?'مجموعة 👥':c.type==='channel'?'قناة 📣':c.isBot?'بوت 🤖':'خاصة';
+const avatarCls=c=>c.type==='group'?'av group':c.type==='channel'?'av channel':'av';
+const avatarTxt=t=>esc((t||'؟').trim().charAt(0)||'؟');
+
+/* ---------- theme / shell ---------- */
+function applyTheme(){document.body.classList.toggle('dark',S.theme==='dark');$('themeBtn').textContent=S.theme==='dark'?'☀️':'🌙'}
+$('themeBtn').onclick=()=>{S.theme=S.theme==='dark'?'light':'dark';save();applyTheme()};
+function showAuth(){$('authView').classList.remove('hidden');$('appView').classList.add('hidden');
+  $('serverUrl').value=S.serverUrl||DEFAULT_SERVER_URL||sameOrigin();
+  $('serverState').textContent=serverBase()?('الخادم الحالي: '+serverBase()):'لا يوجد خادم مضبوط بعد.';}
+function showApp(){$('authView').classList.add('hidden');$('appView').classList.remove('hidden');renderMe();renderChats();connectWs();}
+function openPane(){document.body.classList.add('pane-open')}
+function closePane(){document.body.classList.remove('pane-open')}
+function showView(v){
+  document.querySelectorAll('#mainPane .view').forEach(x=>x.classList.remove('active'));
+  $('chatView').classList.remove('active');
+  $('placeholder').style.display=(v==='chats'&&window.innerWidth>=768)?'grid':'none';
+  if(v!=='chats'){const el=$('view-'+v);if(el)el.classList.add('active');openPane();}
+  else if(window.innerWidth<768)closePane();
+  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.view===v));
+  if(v==='chats')renderChats(); if(v==='bots')renderBots(); if(v==='me')renderMe(); if(v==='pro')renderPro();
+}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>showView(b.dataset.view));
+$('backBtn').onclick=()=>{closePane();showView('chats')};
+
+/* ---------- auth ---------- */
+function setAuthMode(m){authMode=m;
+  $('tabLogin').classList.toggle('on',m==='login');$('tabRegister').classList.toggle('on',m==='register');
+  $('regFields').classList.toggle('hidden',m!=='register');
+  $('authBtn').textContent=m==='login'?'تسجيل الدخول':'إنشاء الحساب والدخول';
+  $('authErr').classList.add('hidden');}
+$('tabLogin').onclick=()=>setAuthMode('login');
+$('tabRegister').onclick=()=>setAuthMode('register');
+function authError(m){const e=$('authErr');e.textContent=m;e.classList.remove('hidden')}
+$('saveServerBtn').onclick=()=>{S.serverUrl=$('serverUrl').value.trim().replace(/\/+$/,'');save();showAuth();toast('تم حفظ رابط الخادم ✓')};
+$('retryBtn').onclick=async()=>{S.serverUrl=$('serverUrl').value.trim().replace(/\/+$/,'');save();
+  try{const d=await api('/health');$('serverState').textContent='الخادم يرد ✓ '+serverBase()+' — مستخدمون: '+d.users;authError('');$('authErr').classList.add('hidden')}
+  catch(e){authError(e.message)}};
+$('authBtn').onclick=async()=>{
+  const email=$('authEmail').value.trim(),password=$('authPass').value;
+  if(!email||!password)return authError('اكتب البريد الإلكتروني وكلمة السر.');
+  $('authBtn').disabled=true;$('authBtn').textContent='جارٍ الاتصال…';
+  try{
+    const body=authMode==='register'
+      ?{email,password,displayName:$('regName').value.trim(),username:$('regUser').value.trim()}
+      :{email,password};
+    if(authMode==='register'&&(!body.displayName||!body.username))throw new Error('اكتب الاسم الظاهر واسم المستخدم للحساب الجديد.');
+    const d=await api('/api/'+authMode,{method:'POST',body:JSON.stringify(body)});
+    S.token=d.token;S.me=d.user;save();showApp();showView('chats');
+    toast(authMode==='register'?('تم إنشاء الحساب ✓ Chat ID: '+d.user.chatId):'أهلاً بعودتك ✓');
+  }catch(e){authError(e.message)}
+  finally{$('authBtn').disabled=false;setAuthMode(authMode)}
+};
+function logout(notify=true){S.token='';S.me=null;currentChat=null;save();if(ws)try{ws.close()}catch{} closePane();showAuth();if(notify)toast('تم تسجيل الخروج')}
+$('logoutBtn').onclick=()=>logout(true);
+$('connRetry').onclick=()=>renderChats();
+
+/* ---------- chat list / people / channels ---------- */
+function chatRowHtml(c){
+  const last=c.lastMessage?(c.type==='group'||c.type==='channel'?(c.lastMessage.fromName?c.lastMessage.fromName+': ':'')+c.lastMessage.text:c.lastMessage.text):'لا رسائل بعد';
+  return `<button class="chatrow ${currentChat&&currentChat.id===c.id?'sel':''}" onclick="openChat(${c.id})">
+   <div class="${avatarCls(c)}">${avatarTxt(c.title)}</div>
+   <div class="meta"><div class="name">${esc(c.title)} ${c.type!=='private'&&c.type!=='bot'?`<span class="tag">${typeLabel(c)}</span>`:''} ${c.isBot?'<span class="probadge">BOT</span>':''}</div>
+   <div class="last">${esc(last)}</div></div>
+   <div><div class="time">${fmtTime(c.lastMessageAt)}</div>${c.unread?`<div class="badge">${c.unread}</div>`:''}</div></button>`;
+}
+async function renderChats(){
+  if(!S.token||!S.me)return;
+  $('modeLabel').textContent='متصل 🟢';
+  const q=$('search').value.trim().toLowerCase();
+  try{
+    const d=await api('/api/chats');onlineChats=d.chats;
+    $('connBar').style.display='none';
+    const mine=onlineChats.filter(c=>!q||c.title.toLowerCase().includes(q)||(c.username||'').includes(q));
+    $('chatList').innerHTML=mine.length?mine.map(chatRowHtml).join('')
+      :`<div class="empty"><span class="big">💬</span>لا توجد محادثات بعد.<br>ابدأ من «الناس والبوتات» تحت، أو أنشئ مجموعة أو قناة من الأزرار فوق.</div>`;
+    const u=await api('/api/users?q='+encodeURIComponent(q));
+    onlineUsers=[...u.users,...u.bots];
+    $('userList').innerHTML=onlineUsers.length?onlineUsers.map(x=>`<button class="chatrow" onclick="startChat(${x.id})">
+      <div class="av">${avatarTxt(x.displayName||x.name)}</div>
+      <div class="meta"><div class="name">${esc(x.displayName||x.name)} ${x.isBot?'<span class="probadge">BOT</span>':''} ${x.pro?'<span class="probadge">PRO</span>':''}</div>
+      <div class="last">@${esc(x.username)} · Chat ID: ${x.chatId}</div></div></button>`).join('')
+      :'<p class="small" style="padding:4px 14px">لا يوجد مستخدمون آخرون بعد — ادعُ صديقاً يسجّل بنفس الخادم حتى يظهر هنا.</p>';
+    const ch=await api('/api/channels');onlineChannels=ch.channels;
+    const disc=onlineChannels.filter(c=>!c.isMember&&(!q||c.title.toLowerCase().includes(q)||(c.username||'').includes(q)));
+    $('channelList').innerHTML=disc.length?disc.map(c=>`<button class="chatrow" onclick="openChat(${c.id})">
+      <div class="av channel">${avatarTxt(c.title)}</div>
+      <div class="meta"><div class="name">${esc(c.title)} <span class="tag">قناة 📣</span></div>
+      <div class="last">${c.memberCount} مشترك${c.username?' · @'+esc(c.username):''}</div></div></button>`).join('')
+      :'<p class="small" style="padding:4px 14px">لا توجد قنوات أخرى للاكتشاف بعد.</p>';
+  }catch(e){
+    $('modeLabel').textContent='غير متصل 🔴';$('connBar').style.display='block';
+    if(!$('chatList').innerHTML)$('chatList').innerHTML=`<div class="empty"><span class="big">📡</span>${esc(e.message)}</div>`;
+  }
+}
+$('search').oninput=()=>renderChats();
+async function startChat(userId){try{const d=await api('/api/chats',{method:'POST',body:JSON.stringify({userId})});
+  if(!onlineChats.some(c=>c.id===d.chat.id))onlineChats.unshift(d.chat);openChat(d.chat.id)}catch(e){toast(e.message)}}
+
+/* ---------- create group / channel ---------- */
+let createKind='group';
+async function openCreate(kind){createKind=kind;
+  $('createTitle').textContent=kind==='group'?'👥 مجموعة جديدة':'📣 قناة جديدة';
+  $('createNameLabel').textContent=kind==='group'?'اسم المجموعة':'اسم القناة';
+  $('createName').value='';$('createUser').value='';$('createDesc').value='';
+  $('channelFields').classList.toggle('hidden',kind!=='channel');
+  $('memberPickWrap').classList.toggle('hidden',kind!=='group');
+  if(kind==='group'){
+    try{const u=await api('/api/users');onlineUsers=[...u.users,...u.bots]}catch(e){toast(e.message)}
+    $('memberPick').innerHTML=onlineUsers.length?onlineUsers.map(x=>`<label class="memberpick">
+      <input type="checkbox" value="${x.id}"><span><b>${esc(x.displayName||x.name)}</b> ${x.isBot?'<span class="probadge">BOT</span>':''}<br>
+      <span class="small">@${esc(x.username)} · Chat ID: ${x.chatId}</span></span></label>`).join('')
+      :'<p class="small">لا يوجد مستخدمون آخرون بعد. تكدر تنشئ المجموعة هسه وتضيف أعضاء لاحقاً من معلومات المجموعة.</p>';
+  }
+  $('createModal').classList.add('open');}
+$('newGroupBtn').onclick=()=>openCreate('group');
+$('newChannelBtn').onclick=()=>openCreate('channel');
+$('createCancelBtn').onclick=()=>$('createModal').classList.remove('open');
+$('createConfirmBtn').onclick=async()=>{
+  const title=$('createName').value.trim();if(!title)return toast('اكتب الاسم أولاً');
+  try{
+    let d;
+    if(createKind==='group'){
+      const memberIds=[...document.querySelectorAll('#memberPick input:checked')].map(i=>Number(i.value));
+      d=await api('/api/groups',{method:'POST',body:JSON.stringify({title,memberIds})});
+    }else{
+      d=await api('/api/channels',{method:'POST',body:JSON.stringify({title,username:$('createUser').value.trim(),description:$('createDesc').value.trim()})});
+    }
+    $('createModal').classList.remove('open');await renderChats();openChat(d.chat.id);
+    toast((createKind==='group'?'تم إنشاء المجموعة':'تم إنشاء القناة')+' ✓ Chat ID: '+d.chat.chatId);
+  }catch(e){toast(e.message)}};
+
+/* ---------- conversation ---------- */
+function msgHtml(m){
+  const mine=m.fromId===me().id;
+  const showSender=!mine&&currentChat&&(currentChat.type==='group'||currentChat.type==='channel');
+  return `<div class="msg ${mine?'mine':''}">${showSender?`<span class="sender">${esc(m.fromName||'')}</span>`:''}${esc(m.text)}<span class="t">${fmtTime(m.createdAt)} ${mine?'✓✓':''}</span></div>`;
+}
+function scrollMsgs(){$('msgs').scrollTop=$('msgs').scrollHeight}
+function paintChatHead(){
+  const c=currentChat;if(!c)return;
+  $('chatTitle').textContent=c.title;$('chatAv').textContent=(c.title||'؟').trim().charAt(0);
+  $('chatAv').className=avatarCls(c);$('chatAv').style.width='46px';$('chatAv').style.height='46px';$('chatAv').style.flexBasis='46px';
+  $('chatSub').textContent=(c.type==='group'||c.type==='channel')
+    ?`${typeLabel(c)} · ${c.memberCount} ${c.type==='channel'?'مشترك':'عضو'} · Chat ID: ${c.chatId}`
+    :('@'+(c.username||'')+' · Chat ID: '+(c.otherChatId??c.chatId));
+  const note=$('channelNote');
+  if(c.type==='channel'&&!c.canPost){
+    $('composer').style.display='none';note.classList.remove('hidden');
+    note.innerHTML=c.isMember?'📣 هذي قناة: النشر للمالك والمشرفين فقط، وإنت مشترك وتوصلك المنشورات.'
+      :`📣 هذي قناة عامة. اشترك حتى توصلك المنشورات. <button class="btn2" onclick="joinChannel()">اشتراك</button>`;
+  }else{$('composer').style.display='flex';note.classList.add('hidden');}
+}
+async function openChat(id){
+  document.querySelectorAll('#mainPane .view').forEach(x=>x.classList.remove('active'));
+  $('placeholder').style.display='none';$('chatView').classList.add('active');openPane();
+  currentChat=onlineChats.find(c=>c.id===id)||onlineChannels.find(c=>c.id===id)||{id,title:'محادثة',type:'private'};
+  paintChatHead();$('msgs').innerHTML='<p class="small" style="text-align:center">جارٍ التحميل…</p>';
+  try{const d=await api('/api/chats/'+id+'/messages');currentChat=d.chat;paintChatHead();
+    $('msgs').innerHTML=d.messages.length?d.messages.map(msgHtml).join('')
+      :'<div class="empty"><span class="big">✉️</span>لا رسائل بعد. اكتب أول رسالة.</div>';
+    scrollMsgs();renderChats();
+  }catch(e){$('msgs').innerHTML=`<div class="empty"><span class="big">📡</span>${esc(e.message)}<br><button class="btn2" onclick="openChat(${id})">إعادة المحاولة</button></div>`}
+}
+async function joinChannel(){if(!currentChat)return;
+  try{const d=await api('/api/chats/'+currentChat.id+'/join',{method:'POST',body:'{}'});
+    currentChat=d.chat;paintChatHead();await renderChats();toast('تم الاشتراك بالقناة ✓')}catch(e){toast(e.message)}}
+$('composer').onsubmit=async e=>{e.preventDefault();
+  const text=$('msgInput').value.trim();if(!text||!currentChat)return;$('msgInput').value='';
+  const empty=$('msgs .empty');if(empty)empty.remove();
+  $('msgs').insertAdjacentHTML('beforeend',msgHtml({text,fromId:me().id,createdAt:Date.now()}));scrollMsgs();
+  try{await api('/api/chats/'+currentChat.id+'/messages',{method:'POST',body:JSON.stringify({text})});renderChats();}
+  catch(err){toast(err.message)}};
+$('msgInput').addEventListener('input',()=>{if(ws&&ws.readyState===1&&currentChat)ws.send(JSON.stringify({type:'typing',chatId:currentChat.id}))});
+
+/* ---------- chat info: members, add, rename, leave ---------- */
+$('infoCloseBtn').onclick=()=>$('infoModal').classList.remove('open');
+$('infoBtn').onclick=async()=>{if(!currentChat)return;
+  try{const d=await api('/api/chats/'+currentChat.id);currentChat=d.chat;paintChatHead()}catch(e){}
+  const c=currentChat,gl=c.type==='group'||c.type==='channel';
+  $('infoTitle').textContent=gl?('معلومات '+typeLabel(c)):'معلومات المحادثة';
+  $('infoBody').innerHTML=`<b>${esc(c.title)}</b>${c.username?'<br>اسم المستخدم: @'+esc(c.username):''}
+    ${c.description?'<br>'+esc(c.description):''}
+    <br>النوع: ${typeLabel(c)}<br>Chat ID: <b>${c.chatId}</b><br>معرّف المحادثة الداخلي: ${c.id}
+    ${gl?`<br>${c.type==='channel'?'المشتركون':'الأعضاء'} (${c.memberCount}):<br>`+
+      c.memberList.map(m=>`• ${esc(m.displayName)} @${esc(m.username)} · ${m.chatId}${m.id===c.ownerId?' 👑 المالك':''}${m.isBot?' 🤖':''}`).join('<br>'):''}
+    <div style="height:10px"></div><button class="btn2" onclick="copyText('${c.chatId}')">نسخ Chat ID</button>`;
+  let act='';
+  if(gl&&c.isAdmin){
+    act+=`<label>إعادة تسمية</label><div class="row"><input class="field" id="renameInput" value="${esc(c.title)}">
+      <button class="btn2" onclick="renameChat()">حفظ الاسم</button></div>
+      <label>إضافة عضو (مستخدم أو بوت)</label><div class="row">
+      <select class="field" id="addMemberSel">${onlineUsers.filter(u=>!c.members.includes(u.id))
+        .map(u=>`<option value="${u.id}">${esc(u.displayName||u.name)} (@${esc(u.username)})</option>`).join('')||'<option value="">لا يوجد آخرون لإضافتهم</option>'}</select>
+      <button class="btn2" onclick="addMember()">إضافة</button></div>`;
+  }
+  if(gl&&c.isMember&&!c.isOwner)act+=`<div style="height:12px"></div><button class="btnDanger" style="width:100%" onclick="leaveChat()">${c.type==='channel'?'إلغاء الاشتراك':'مغادرة المجموعة'}</button>`;
+  if(c.type==='channel'&&!c.isMember)act+=`<div style="height:12px"></div><button class="btn" onclick="joinChannel();document.getElementById('infoModal').classList.remove('open')">اشتراك بالقناة</button>`;
+  $('infoActions').innerHTML=act;
+  $('infoModal').classList.add('open');};
+async function renameChat(){const t=$('renameInput').value.trim();if(!t)return toast('اكتب الاسم الجديد');
+  try{const d=await api('/api/chats/'+currentChat.id,{method:'PATCH',body:JSON.stringify({title:t})});
+    currentChat=d.chat;paintChatHead();$('infoModal').classList.remove('open');await renderChats();toast('تم تغيير الاسم ✓')}catch(e){toast(e.message)}}
+async function addMember(){const sel=$('addMemberSel');if(!sel||!sel.value)return toast('اختر عضواً');
+  try{const d=await api('/api/chats/'+currentChat.id+'/members',{method:'POST',body:JSON.stringify({userId:Number(sel.value)})});
+    currentChat=d.chat;paintChatHead();$('infoModal').classList.remove('open');await renderChats();toast('تمت إضافة العضو ✓')}catch(e){toast(e.message)}}
+async function leaveChat(){if(!confirm('متأكد؟'))return;
+  try{await api('/api/chats/'+currentChat.id+'/leave',{method:'POST',body:'{}'});
+    $('infoModal').classList.remove('open');currentChat=null;closePane();showView('chats');toast('تمت المغادرة')}catch(e){toast(e.message)}}
+
+/* ---------- websocket ---------- */
+function connectWs(){if(ws)try{ws.close()}catch{}
+  if(!S.token||!serverBase())return;
+  ws=new WebSocket(serverBase().replace(/^http/,'ws')+'/ws?token='+encodeURIComponent(S.token));
+  ws.onmessage=ev=>{try{const d=JSON.parse(ev.data);
+    if(d.type==='message'){const m=d.message;
+      if(currentChat&&d.chatId===currentChat.id&&$('chatView').classList.contains('active')){
+        if(m.fromId!==me().id){const empty=$('msgs .empty');if(empty)empty.remove();
+          $('msgs').insertAdjacentHTML('beforeend',msgHtml(m));scrollMsgs();}}
+      else toast('رسالة جديدة 💬');
+      renderChats();}
+    if(d.type==='chat_updated')renderChats();
+    if(d.type==='typing'&&currentChat&&d.chatId===currentChat.id){
+      $('typing').style.display='block';setTimeout(()=>$('typing').style.display='none',1500)}
+  }catch{}};
+  ws.onclose=()=>setTimeout(()=>{if(S.token)connectWs()},4000);}
+
+/* ---------- bots + Python ---------- */
+function pyCode(token){
+  return `TOKEN = "${token||'ضع-توكن-بوتك-هنا'}"
+SERVER_URL = "${serverBase()||'https://g7gram.onrender.com'}"
+
+from g7gram_bot import G7Bot
+bot = G7Bot(TOKEN, SERVER_URL)
+print(bot.get_me())
+bot.send_message(CHAT_ID, "هلا من بايثون 🐍")  # Chat ID من /id داخل التطبيق
+bot.run_polling()  # يرد على /start /help /id /echo ويطبع Chat ID`;
+}
+function paintPy(){$('pySnippet').textContent=pyCode(lastBotToken)}
+$('copyPyBtn').onclick=()=>copyText(pyCode(lastBotToken));
+$('copyServerBtn').onclick=()=>copyText(serverBase());
+async function renderBots(){paintPy();
+  let bots=[];
+  try{bots=(await api('/api/bots')).bots}catch(e){toast(e.message)}
+  $('myBots').innerHTML=bots.length?bots.map(b=>`<div style="padding:12px 0;border-bottom:1px solid var(--line)">
+   <b>${esc(b.name)}</b> <span class="probadge">BOT</span>
+   <div class="small">@${esc(b.username)} · Bot ID / Chat ID: ${b.chatId}</div>
+   <div class="row" style="margin-top:8px">
+    <button class="btn2" onclick="startChat(${b.id})">فتح محادثة البوت</button>
+    <button class="btn2" onclick="copyText('${b.chatId}')">نسخ Bot ID</button>
+    <button class="btn2" onclick="revokeBot(${b.id})">إلغاء/تجديد التوكن</button>
+   </div></div>`).join('')
+   :'<p class="small">ما عندك بوتات بعد. اصنع أول بوت فوق واحصل على توكنه.</p>';
+}
+function showToken(token,bot){
+  lastBotToken=token;paintPy();
+  $('newToken').innerHTML=`<p class="small">احفظ التوكن — يظهر كاملاً الآن وعند التجديد فقط. Bot ID: <b>${bot.chatId}</b> · @${esc(bot.username)}</p>
+   <div class="token">${esc(token)}</div>
+   <div class="row" style="margin-top:8px"><button class="btn2" onclick="copyText('${esc(token)}')">نسخ التوكن</button>
+   <button class="btn2" onclick="copyText(pyCode(lastBotToken))">نسخ كود Python مع التوكن</button></div>
+   <p class="small">للتحكم من Python: ضع هذا التوكن ورابط الخادم <span dir="ltr">${esc(serverBase())}</span> في ملف python/g7gram_bot.py وشغّله.</p>`;
+}
+$('createBotBtn').onclick=async()=>{
+  const name=$('botName').value.trim(),username=$('botUser').value.trim().replace(/^@/,'').toLowerCase();
+  if(!name)return toast('اكتب اسم البوت');
+  if(!/^[a-z0-9_]{5,32}bot$/.test(username))return toast('اسم مستخدم البوت لازم ينتهي بـ bot وبالإنجليزية');
+  try{const d=await api('/api/bots',{method:'POST',body:JSON.stringify({name,username})});
+    showToken(d.token,d.bot);toast('تم إنشاء البوت ✓');renderBots();renderChats();
+  }catch(e){toast(e.message)}};
+async function revokeBot(id){
+  try{const d=await api('/api/bots/'+id+'/revoke',{method:'POST',body:'{}'});
+    showToken(d.token,d.bot);toast('توكن جديد — القديم أُلغي ✓');renderBots();
+  }catch(e){toast(e.message)}}
+
+/* ---------- Pro (UI only) ---------- */
+function renderPro(){const pro=!!(S.me&&S.me.pro);
+  $('proState').textContent=pro?'Pro مفعّل على حسابك ⭐ (تجريبي، بدون دفع)':'Pro غير مفعّل بعد.';
+  $('proBtn').textContent=pro?'إلغاء Pro التجريبي':'تفعيل Pro (تجريبي)';
+  $('proHead').innerHTML=pro?'<span class="probadge">PRO</span>':'';}
+$('proBtn').onclick=async()=>{
+  try{const d=await api('/api/me/pro',{method:'POST',body:JSON.stringify({pro:!S.me.pro})});
+    S.me=d.user;save();renderPro();renderMe();toast('تم تحديث Pro (واجهة فقط، بدون دفع)')}
+  catch(e){toast(e.message)}};
+
+/* ---------- account ---------- */
+function renderMe(){if(!S.me)return;const u=S.me;
+  $('meName').innerHTML=esc(u.displayName||u.username)+(u.pro?' <span class="probadge">PRO</span>':'');
+  $('meSub').textContent='@'+u.username+' · متصل بالخادم';
+  $('serverUrlMe').value=S.serverUrl||DEFAULT_SERVER_URL||sameOrigin();
+  $('meInfo').innerHTML=`الاسم: <b>${esc(u.displayName||'')}</b><br>اسم المستخدم: @${esc(u.username)}<br>
+   البريد: ${esc(u.email||'—')}<br>User ID / Chat ID: <b>${u.chatId}</b><br>
+   Pro: ${u.pro?'مفعّل ⭐':'غير مفعّل'}<br>الخادم: <span dir="ltr">${esc(serverBase())}</span>`;
+  renderPro();}
+$('copyIdBtn').onclick=()=>copyText(String(me().chatId));
+$('saveServerMeBtn').onclick=()=>{S.serverUrl=$('serverUrlMe').value.trim().replace(/\/+$/,'');save();
+  toast('تم حفظ رابط الخادم — سجّل دخولك مجدداً إذا كان خادماً مختلفاً');connectWs();renderChats();};
+
+/* ---------- init: login first unless a session is saved ---------- */
+applyTheme();setAuthMode('login');
+if(S.token&&S.me){showApp();showView('chats');
+  api('/api/me').then(d=>{S.me=d.user;save();renderMe()}).catch(()=>{});
+}else showAuth();
+window.addEventListener('resize',()=>{if(window.innerWidth>=768&&!currentChat&&!document.querySelector('#mainPane .view.active'))$('placeholder').style.display='grid'});
+</script>
+</body>
+</html>

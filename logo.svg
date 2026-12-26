@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="G7gram logo">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0ea5e9"/>
+      <stop offset=".55" stop-color="#2563eb"/>
+      <stop offset="1" stop-color="#14b8a6"/>
+    </linearGradient>
+  </defs>
+  <!-- Original G7gram mark: bold G7 monogram inside a rounded speech bubble -->
+  <path fill="url(#g)" d="M96 56h320a64 64 0 0 1 64 64v216a64 64 0 0 1-64 64H208l-92 72c-10 8-26 1-26-12V120a64 64 0 0 1 6-64z" transform="translate(-14 6) scale(.98)"/>
+  <circle cx="392" cy="132" r="34" fill="#fff" opacity=".22"/>
+  <text x="256" y="318" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="190" font-weight="900" letter-spacing="-8" fill="#ffffff">G7</text>
+</svg>
