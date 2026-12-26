@@ -12,7 +12,9 @@
 
 هذا بوت نظام G7gram فقط، ليس Telegram ولا يستخدم توكناته أو خوادمه.
 """
+import base64
 import json
+import mimetypes
 import os
 import time
 import urllib.error
@@ -21,7 +23,7 @@ import urllib.request
 
 # ===== عدّل هنا =====
 TOKEN = os.environ.get("G7GRAM_BOT_TOKEN", "ضع-توكن-بوتك-هنا")
-SERVER_URL = os.environ.get("G7GRAM_SERVER_URL", "https://g7gram.onrender.com")
+SERVER_URL = os.environ.get("G7GRAM_SERVER_URL", "https://g7gram-production.up.railway.app")
 # =====================
 
 
@@ -61,6 +63,23 @@ class G7Bot:
         بشرط أن يكون البوت عضواً فيها)."""
         return self._call("sendMessage", {"chat_id": chat_id, "text": text})
 
+    def send_document(self, chat_id, file_path, caption=""):
+        """إرسال ملف (حتى 10MB) إلى Chat ID مستخدم أو مجموعة/قناة."""
+        with open(file_path, "rb") as fh:
+            data = fh.read()
+        if len(data) > 10 * 1024 * 1024:
+            raise ValueError("الملف أكبر من 10MB")
+        return self._call("sendDocument", {
+            "chat_id": chat_id, "caption": caption,
+            "file_name": os.path.basename(file_path),
+            "mime": mimetypes.guess_type(file_path)[0] or "application/octet-stream",
+            "dataBase64": base64.b64encode(data).decode("ascii"),
+        })
+
+    def send_photo(self, chat_id, file_path, caption=""):
+        """إرسال صورة — نفس send_document، وتظهر كمعاينة داخل التطبيق."""
+        return self.send_document(chat_id, file_path, caption)
+
     def get_updates(self, offset=0):
         """رسائل واردة للبوت. كل تحديث: update_id و message وفيها
         message.chat.id و message.from.id و message.text."""
@@ -71,6 +90,12 @@ class G7Bot:
         text = (message.get("text") or "").strip()
         chat_id = message["chat"]["id"]
         sender_id = message["from"]["id"]
+        doc = message.get("document")
+        if doc:
+            print(f"ملف من Chat ID={sender_id}: {doc.get('file_name')} ({doc.get('file_size')} bytes)")
+            self.send_message(chat_id, f"وصلني الملف «{doc.get('file_name')}» 📎")
+            if not text:
+                return
         print(f"رسالة من Chat ID={sender_id} في محادثة {chat_id}: {text}")
         if text.startswith("/start"):
             self.send_message(chat_id, "أهلاً! أنا بوتك على G7gram 🐍 اكتب /help")

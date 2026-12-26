@@ -80,6 +80,13 @@ label{display:block;margin:12px 0 6px;font-weight:700;font-size:14px}
 .composer input{flex:1;padding:13px;border-radius:99px;border:1px solid var(--line);background:var(--input);color:var(--text);min-width:0;min-height:48px}
 .send{background:var(--grad);color:#fff;width:50px;height:50px;min-height:50px;flex:0 0 50px;border-radius:50%;font-size:20px}
 .typing{color:var(--muted);font-size:13px;padding:4px 16px;background:var(--bg)}
+.attachbtn{background:var(--input);color:var(--text);width:50px;height:50px;min-height:50px;flex:0 0 50px;border-radius:50%;font-size:20px}
+#attachChip{display:none;align-items:center;gap:10px;padding:8px 14px;background:var(--panel);border-top:1px solid var(--line);font-size:14px}
+#attachChip .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700}
+#attachChip button{background:#fee2e2;color:#991b1b;border-radius:50%;width:36px;height:36px;min-height:36px;flex:0 0 36px}
+.filecard{display:flex;align-items:center;gap:10px;background:#00000010;border-radius:12px;padding:10px;margin:2px 0 4px;text-decoration:none;color:inherit;min-width:min(260px,70vw)}
+.filecard .fic{font-size:30px;flex:0 0 auto}.filecard .fnm{font-weight:800;word-break:break-all}.filecard .fsz{color:var(--muted);font-size:12.5px}
+.msg img.att{max-width:min(320px,72vw);max-height:340px;border-radius:12px;display:block;margin:2px 0 4px}
 .hero{text-align:center;padding:26px 20px 6px}.hero img{width:104px;height:104px;border-radius:28px}
 .profeat{display:flex;gap:10px;padding:12px 0;border-bottom:1px solid var(--line)}
 .toast{position:fixed;bottom:90px;left:50%;transform:translateX(-50%);background:#111d;color:#fff;padding:11px 18px;border-radius:99px;display:none;z-index:20;max-width:92vw;text-align:center}
@@ -169,9 +176,12 @@ body.dark #connBar{background:#3a2f12;color:#fcd34d}
       <div id="msgs"></div>
       <div class="typing" id="typing" style="display:none">يكتب الآن…</div>
       <div id="channelNote" class="small hidden" style="padding:12px 16px;background:var(--panel);border-top:1px solid var(--line)"></div>
+      <div id="attachChip"><span>📎</span><span class="nm" id="attachName"></span><span class="small" id="attachSize"></span><button type="button" id="attachRemove" title="إلغاء الملف">✕</button></div>
       <form class="composer" id="composer">
+        <button class="attachbtn" type="button" id="attachBtn" title="إرفاق ملف">📎</button>
+        <input type="file" id="fileInput" class="hidden">
         <input id="msgInput" placeholder="اكتب رسالة…" autocomplete="off">
-        <button class="send" type="submit" title="إرسال">➤</button>
+        <button class="send" type="submit" id="sendBtn" title="إرسال">➤</button>
       </form>
     </section>
 
@@ -275,7 +285,7 @@ async function api(path,opts={}){
   catch(e){throw new Error('تعذر الاتصال بالخادم. تأكد من الإنترنت، وإذا كان الخادم المجاني نائماً انتظر حوالي دقيقة وحاول مجدداً.')}
   const d=await r.json().catch(()=>({}));
   if(r.status===401&&S.token){logout(false);throw new Error('انتهت الجلسة، سجّل دخولك مجدداً.')}
-  if(!r.ok){const map={'invalid email or password':'الإيميل أو كلمة السر غير صحيحة. إذا أول مرة، اضغط «إنشاء حساب» أولاً.','valid email required':'اكتب إيميل صحيح.','username: 3-32 chars a-z 0-9 _':'اسم المستخدم لازم يكون بالإنجليزي فقط (a-z و0-9 و_) ومن 3 إلى 32 حرف.','password at least 6 chars':'كلمة السر لازم تكون 6 أحرف أو أكثر.','email already registered':'هذا الإيميل مسجل قبل، جرّب تسجيل الدخول.','username taken':'اسم المستخدم مأخوذ، اختر غيره.'};throw new Error(map[d.error]||d.error||('HTTP '+r.status))}
+  if(!r.ok){const map={'invalid email or password':'الإيميل أو كلمة السر غير صحيحة. إذا أول مرة، اضغط «إنشاء حساب» أولاً.','valid email required':'اكتب إيميل صحيح.','username: 3-32 chars a-z 0-9 _':'اسم المستخدم لازم يكون بالإنجليزي فقط (a-z و0-9 و_) ومن 3 إلى 32 حرف.','password at least 6 chars':'كلمة السر لازم تكون 6 أحرف أو أكثر.','email already registered':'هذا الإيميل مسجل قبل، جرّب تسجيل الدخول.','username taken':'اسم المستخدم مأخوذ، اختر غيره.','file too large (max 10MB)':'الملف كبير، الحد الأقصى 10 ميغابايت.','file not found':'الملف غير موجود على الخادم.'};throw new Error(map[d.error]||d.error||('HTTP '+r.status))}
   return d;
 }
 const typeLabel=c=>c.type==='group'?'مجموعة 👥':c.type==='channel'?'قناة 📣':c.isBot?'بوت 🤖':'خاصة';
@@ -337,7 +347,8 @@ $('connRetry').onclick=()=>renderChats();
 
 /* ---------- chat list / people / channels ---------- */
 function chatRowHtml(c){
-  const last=c.lastMessage?(c.type==='group'||c.type==='channel'?(c.lastMessage.fromName?c.lastMessage.fromName+': ':'')+c.lastMessage.text:c.lastMessage.text):'لا رسائل بعد';
+  const lastTxt=c.lastMessage?(c.lastMessage.text||(c.lastMessage.attachment?'📎 '+c.lastMessage.attachment.name:'')):'';
+  const last=c.lastMessage?((c.type==='group'||c.type==='channel')&&c.lastMessage.fromName?c.lastMessage.fromName+': '+lastTxt:lastTxt):'لا رسائل بعد';
   return `<button class="chatrow ${currentChat&&currentChat.id===c.id?'sel':''}" onclick="openChat(${c.id})">
    <div class="${avatarCls(c)}">${avatarTxt(c.title)}</div>
    <div class="meta"><div class="name">${esc(c.title)} ${c.type!=='private'&&c.type!=='bot'?`<span class="tag">${typeLabel(c)}</span>`:''} ${c.isBot?'<span class="probadge">BOT</span>':''}</div>
@@ -411,10 +422,18 @@ $('createConfirmBtn').onclick=async()=>{
   }catch(e){toast(e.message)}};
 
 /* ---------- conversation ---------- */
+const fmtSize=n=>n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':(n/1048576).toFixed(1)+' MB';
+const fileUrl=a=>serverBase()+'/api/files/'+encodeURIComponent(a.fileId)+'?token='+encodeURIComponent(S.token);
+function attachmentHtml(a){
+  if(!a)return '';
+  const url=fileUrl(a);
+  if(/^image\//.test(a.mime||''))return `<a href="${url}" target="_blank" rel="noopener"><img class="att" src="${url}" alt="${esc(a.name)}"></a>`;
+  return `<a class="filecard" href="${url}" download="${esc(a.name)}"><span class="fic">📄</span><span><span class="fnm">${esc(a.name)}</span><br><span class="fsz">${fmtSize(a.size||0)} · اضغط للتنزيل ⬇️</span></span></a>`;
+}
 function msgHtml(m){
   const mine=m.fromId===me().id;
   const showSender=!mine&&currentChat&&(currentChat.type==='group'||currentChat.type==='channel');
-  return `<div class="msg ${mine?'mine':''}">${showSender?`<span class="sender">${esc(m.fromName||'')}</span>`:''}${esc(m.text)}<span class="t">${fmtTime(m.createdAt)} ${mine?'✓✓':''}</span></div>`;
+  return `<div class="msg ${mine?'mine':''}">${showSender?`<span class="sender">${esc(m.fromName||'')}</span>`:''}${attachmentHtml(m.attachment)}${esc(m.text||'')}<span class="t">${fmtTime(m.createdAt)} ${mine?'✓✓':''}</span></div>`;
 }
 function scrollMsgs(){$('msgs').scrollTop=$('msgs').scrollHeight}
 function paintChatHead(){
@@ -445,12 +464,40 @@ async function openChat(id){
 async function joinChannel(){if(!currentChat)return;
   try{const d=await api('/api/chats/'+currentChat.id+'/join',{method:'POST',body:'{}'});
     currentChat=d.chat;paintChatHead();await renderChats();toast('تم الاشتراك بالقناة ✓')}catch(e){toast(e.message)}}
+let pendingFile=null;
+function clearPendingFile(){pendingFile=null;$('fileInput').value='';$('attachChip').style.display='none';$('msgInput').placeholder='اكتب رسالة…'}
+$('attachBtn').onclick=()=>$('fileInput').click();
+$('attachRemove').onclick=clearPendingFile;
+$('fileInput').onchange=()=>{
+  const f=$('fileInput').files[0];if(!f)return;
+  if(f.size>10*1024*1024){toast('الملف كبير، الحد الأقصى 10 ميغابايت.');$('fileInput').value='';return}
+  pendingFile=f;$('attachName').textContent=f.name;$('attachSize').textContent=fmtSize(f.size);
+  $('attachChip').style.display='flex';$('msgInput').placeholder='اكتب وصفاً للملف (اختياري)…';$('msgInput').focus();
+};
+const fileToBase64=f=>new Promise((resolve,reject)=>{const r=new FileReader();
+  r.onload=()=>resolve(String(r.result).split(',')[1]||'');r.onerror=()=>reject(new Error('تعذر قراءة الملف'));r.readAsDataURL(f)});
 $('composer').onsubmit=async e=>{e.preventDefault();
-  const text=$('msgInput').value.trim();if(!text||!currentChat)return;$('msgInput').value='';
+  const text=$('msgInput').value.trim();if((!text&&!pendingFile)||!currentChat)return;
+  const chatId=currentChat.id,file=pendingFile;
+  $('msgInput').value='';
   const empty=$('msgs .empty');if(empty)empty.remove();
-  $('msgs').insertAdjacentHTML('beforeend',msgHtml({text,fromId:me().id,createdAt:Date.now()}));scrollMsgs();
-  try{await api('/api/chats/'+currentChat.id+'/messages',{method:'POST',body:JSON.stringify({text})});renderChats();}
-  catch(err){toast(err.message)}};
+  if(!file){
+    $('msgs').insertAdjacentHTML('beforeend',msgHtml({text,fromId:me().id,createdAt:Date.now()}));scrollMsgs();
+    try{await api('/api/chats/'+chatId+'/messages',{method:'POST',body:JSON.stringify({text})});renderChats();}
+    catch(err){toast(err.message)}
+    return;
+  }
+  clearPendingFile();
+  $('sendBtn').disabled=true;$('sendBtn').textContent='⏳';$('attachBtn').disabled=true;
+  toast('جارٍ رفع الملف…');
+  try{
+    const dataBase64=await fileToBase64(file);
+    const up=await api('/api/upload',{method:'POST',body:JSON.stringify({name:file.name,mime:file.type||'application/octet-stream',dataBase64})});
+    const d=await api('/api/chats/'+chatId+'/messages',{method:'POST',body:JSON.stringify({text,attachment:{fileId:up.file.id}})});
+    if(currentChat&&currentChat.id===chatId){$('msgs').insertAdjacentHTML('beforeend',msgHtml(d.message));scrollMsgs();}
+    renderChats();
+  }catch(err){toast('فشل إرسال الملف: '+err.message)}
+  finally{$('sendBtn').disabled=false;$('sendBtn').textContent='➤';$('attachBtn').disabled=false}};
 $('msgInput').addEventListener('input',()=>{if(ws&&ws.readyState===1&&currentChat)ws.send(JSON.stringify({type:'typing',chatId:currentChat.id}))});
 
 /* ---------- chat info: members, add, rename, leave ---------- */

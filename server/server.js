@@ -1,6 +1,7 @@
 'use strict';
-/* G7gram server v2 — original app, NOT Telegram. No Telegram servers/tokens.
-   v2: groups, channels, login-first client, Python-friendly Bot API. */
+/* G7gram server v3 — original app, NOT Telegram. No Telegram servers/tokens.
+   v2: groups, channels, login-first client, Python-friendly Bot API.
+   v3: file sending (users + bots), 10MB limit. */
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -14,10 +15,14 @@ const PORT = process.env.PORT || 8080;
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 const ROOT = path.join(__dirname, '..');
-fs.mkdirSync(DATA_DIR, { recursive: true });
+const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
+const MAX_FILE_BYTES = 10 * 1024 * 1024; // 10 MB decoded
+const UPLOAD_BODY_LIMIT = 15 * 1024 * 1024; // base64 inflates ~4/3
+fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
-let db = { seq: { user: 100000000, chat: 500000000, bot: 700000000, msg: 1 }, users: [], chats: [], messages: [], bots: [], sessions: [] };
+let db = { seq: { user: 100000000, chat: 500000000, bot: 700000000, msg: 1 }, users: [], chats: [], messages: [], bots: [], sessions: [], files: [] };
 if (fs.existsSync(DB_FILE)) { try { db = Object.assign(db, JSON.parse(fs.readFileSync(DB_FILE, 'utf8'))); } catch (e) { console.error('db parse error', e); } }
+if (!Array.isArray(db.files)) db.files = []; // v3 backward compat
 let saveTimer = null, pgPool = null, pgSaving = Promise.resolve();
 // Storage: DATABASE_URL (Postgres, e.g. Neon/Supabase/Render) = persistent.
 // Without it: local JSON file — TESTING ONLY. On Render free the filesystem
@@ -28,7 +33,7 @@ async function initStorage() {
   pgPool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: /localhost|127\.0\.0\.1/.test(process.env.DATABASE_URL) ? false : { rejectUnauthorized: false } });
   await pgPool.query('CREATE TABLE IF NOT EXISTS g7gram_state (id INT PRIMARY KEY, data JSONB NOT NULL)');
   const r = await pgPool.query('SELECT data FROM g7gram_state WHERE id=1');
-  if (r.rows[0]) { db = Object.assign(db, r.rows[0].data); console.log('Storage: Postgres (loaded existing state)'); }
+  if (r.rows[0]) { db = Object.assign(db, r.rows[0].data); if (!Array.isArray(db.files)) db.files = []; console.log('Storage: Postgres (loaded existing state)'); }
   else { await pgPool.query('INSERT INTO g7gram_state(id,data) VALUES(1,$1)', [JSON.stringify(db)]); console.log('Storage: Postgres (new state)'); }
 }
 function save() { clearTimeout(saveTimer); saveTimer = setTimeout(() => {
@@ -44,7 +49,11 @@ function checkPassword(pw, stored) { try { const [salt, h] = stored.split(':'); 
 const pubUser = (u, self=false) => u && ({ id: u.id, chatId: u.chatId, username: u.username, displayName: u.displayName, ...(self?{email:u.email||'', emailVerified:!!u.emailVerified}:{}), phone: u.phone || '', pro: !!u.pro, isBot: !!u.isBot, createdAt: u.createdAt }); // email only shown to owner
 const pubBot = b => ({ id: b.id, chatId: b.chatId, name: b.name, username: b.username, ownerId: b.ownerId, createdAt: b.createdAt });
 function send(res, code, obj) { const body = JSON.stringify(obj); res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Methods': 'GET,POST,PATCH,DELETE,OPTIONS' }); res.end(body); }
-function readBody(req) { return new Promise((resolve) => { let d = ''; req.on('data', c => { d += c; if (d.length > 1e6) req.destroy(); }); req.on('end', () => { try { resolve(d ? JSON.parse(d) : {}); } catch { resolve({}); } }); }); }
+function readBody(req, limit = 1e6) { return new Promise((resolve) => { const chunks = []; let size = 0, tooLarge = false;
+  req.on('data', c => { size += c.length; if (size > limit) { tooLarge = true; chunks.length = 0; } else if (!tooLarge) chunks.push(c); });
+  req.on('end', () => { if (tooLarge) return resolve({ __tooLarge: true });
+    const d = Buffer.concat(chunks).toString('utf8'); try { resolve(d ? JSON.parse(d) : {}); } catch { resolve({}); } });
+  req.on('error', () => resolve({})); }); }
 function authUser(req, url) {
   const t = (req.headers.authorization || '').replace(/^Bearer\s+/i, '') || (url && url.searchParams.get('token')) || '';
   if (!t) return null;
@@ -64,8 +73,29 @@ const personName = id => { const p = personById(id); return p ? (p.displayName |
 // Group/channel public Chat ID (negative, Telegram-style numbering but our own system)
 const groupChatId = chat => chat.chatId || (-(1000000000 + chat.id));
 function msgView(m) { const p = personById(m.fromId); return { ...m, fromName: personName(m.fromId), fromUsername: p ? p.username : '', isBot: !!(p && p.isBot) }; }
-function addMessage(chat, fromId, text) {
-  const msg = { id: ++db.seq.msg, chatId: chat.id, fromId, text: String(text).slice(0, 4000), createdAt: now(), readBy: [fromId] };
+function sanitizeFileName(name) {
+  const base = String(name || 'file').split(/[\\/]/).pop().replace(/[\u0000-\u001f\u007f<>:"|?*]/g, '_').trim().slice(0, 180);
+  return base && base !== '.' && base !== '..' ? base : 'file';
+}
+function storeFile(ownerId, name, mime, dataBase64) {
+  if (typeof dataBase64 !== 'string' || !dataBase64) return { code: 400, error: 'dataBase64 required' };
+  const b64 = dataBase64.replace(/^data:[^;]+;base64,/, '').replace(/\s/g, '');
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) return { code: 400, error: 'invalid base64' };
+  const buf = Buffer.from(b64, 'base64');
+  if (!buf.length) return { code: 400, error: 'empty file' };
+  if (buf.length > MAX_FILE_BYTES) return { code: 413, error: 'file too large (max 10MB)' };
+  const id = 'f' + rand(16);
+  fs.writeFileSync(path.join(UPLOAD_DIR, id), buf);
+  const file = { id, name: sanitizeFileName(name), size: buf.length,
+    mime: String(mime || 'application/octet-stream').slice(0, 120), ownerId, createdAt: now() };
+  db.files.push(file); save();
+  return { file };
+}
+const fileMeta = f => ({ id: f.id, fileId: f.id, name: f.name, size: f.size, mime: f.mime, url: '/api/files/' + f.id });
+const attachmentOf = f => ({ fileId: f.id, name: f.name, size: f.size, mime: f.mime });
+function addMessage(chat, fromId, text, attachment = null) {
+  const msg = { id: ++db.seq.msg, chatId: chat.id, fromId, text: String(text || '').slice(0, 4000),
+    ...(attachment ? { attachment } : {}), createdAt: now(), readBy: [fromId] };
   db.messages.push(msg); chat.lastMessageAt = msg.createdAt; save();
   const view = msgView(msg);
   chat.members.forEach(mid => { if (mid !== fromId) pushTo(mid, { type: 'message', chatId: chat.id, message: view }); });
@@ -102,17 +132,19 @@ const server = http.createServer(async (req, res) => {
   const p = url.pathname;
   if (req.method === 'OPTIONS') return send(res, 200, { ok: true });
   try {
-    if (p === '/health') return send(res, 200, { ok: true, app: 'G7gram', version: 2, users: db.users.length,
+    if (p === '/health') return send(res, 200, { ok: true, app: 'G7gram', version: 3, users: db.users.length, files: db.files.length,
       groups: db.chats.filter(c => c.type === 'group').length, channels: db.chats.filter(c => c.type === 'channel').length, time: now() });
 
     // ---- Bot API (our own system): /bot<token>/getMe | sendMessage | getUpdates
-    const botMatch = /^\/bot([^/]+)\/(getMe|sendMessage|getUpdates)$/.exec(p);
+    const botMatch = /^\/bot([^/]+)\/(getMe|sendMessage|sendDocument|sendPhoto|getUpdates)$/.exec(p);
     if (botMatch) {
       const bot = botFromToken(decodeURIComponent(botMatch[1]));
       if (!bot) return send(res, 401, { ok: false, error: 'invalid bot token' });
       if (botMatch[2] === 'getMe') return send(res, 200, { ok: true, result: { ...pubBot(bot), is_bot: true, first_name: bot.name } });
       const botMsg = (m, chat) => { const from = personById(m.fromId); return {
         message_id: m.id, date: Math.floor(Date.parse(m.createdAt) / 1000), text: m.text,
+        ...(m.attachment ? { document: { file_id: m.attachment.fileId, file_name: m.attachment.name,
+          mime_type: m.attachment.mime, file_size: m.attachment.size } } : {}),
         from: { id: m.fromId, is_bot: !!(from && from.isBot), first_name: personName(m.fromId), username: from ? from.username : '' },
         chat: { id: (chat.type === 'group' || chat.type === 'channel') ? groupChatId(chat)
                       : (chat.members.find(id => id !== bot.id) ?? m.fromId),
@@ -127,11 +159,14 @@ const server = http.createServer(async (req, res) => {
           .map(m => ({ update_id: m.id, message: botMsg(m, byId[m.chatId]) }));
         return send(res, 200, { ok: true, result: updates });
       }
-      // sendMessage: chat_id = user Chat ID, or group/channel Chat ID (negative)
-      const body = req.method === 'POST' ? await readBody(req) : {};
+      // sendMessage/sendDocument/sendPhoto: chat_id = user Chat ID, or
+      // group/channel Chat ID (negative). Files: {file_name, mime, dataBase64, caption}
+      const isFile = botMatch[2] === 'sendDocument' || botMatch[2] === 'sendPhoto';
+      const body = req.method === 'POST' ? await readBody(req, isFile ? UPLOAD_BODY_LIMIT : 1e6) : {};
+      if (body.__tooLarge) return send(res, 413, { ok: false, error: 'file too large (max 10MB)' });
       const targetChatId = Number(body.chat_id ?? url.searchParams.get('chat_id'));
-      const text = body.text ?? url.searchParams.get('text');
-      if (!text) return send(res, 400, { ok: false, error: 'text required' });
+      const text = isFile ? (body.caption ?? '') : (body.text ?? url.searchParams.get('text'));
+      if (!isFile && !text) return send(res, 400, { ok: false, error: 'text required' });
       let chat = null;
       if (targetChatId < 0) {
         chat = db.chats.find(c => (c.type === 'group' || c.type === 'channel') && groupChatId(c) === targetChatId);
@@ -144,7 +179,14 @@ const server = http.createServer(async (req, res) => {
         if (!user) return send(res, 404, { ok: false, error: 'chat_id not found (use the user Chat ID shown in the app, e.g. from /id)' });
         chat = getOrCreateChat(bot.id, user.id, 'bot');
       }
-      const msg = addMessage(chat, bot.id, text);
+      let attachment = null;
+      if (isFile) {
+        const stored = storeFile(bot.id, body.file_name || body.name || (botMatch[2] === 'sendPhoto' ? 'photo.jpg' : 'file'),
+          body.mime || (botMatch[2] === 'sendPhoto' ? 'image/jpeg' : 'application/octet-stream'), body.dataBase64);
+        if (stored.error) return send(res, stored.code, { ok: false, error: stored.error });
+        attachment = attachmentOf(stored.file);
+      }
+      const msg = addMessage(chat, bot.id, text, attachment);
       return send(res, 200, { ok: true, result: botMsg(msg, chat) });
     }
 
@@ -178,6 +220,24 @@ const server = http.createServer(async (req, res) => {
       if (!me) return send(res, 401, { ok: false, error: 'login required' });
       if (p === '/api/me' && req.method === 'GET') return send(res, 200, { ok: true, user: pubUser(me, true) });
       if (p === '/api/me/pro' && req.method === 'POST') { const b = await readBody(req); me.pro = !!b.pro; save(); return send(res, 200, { ok: true, user: pubUser(me, true), note: 'UI toggle only, no payment' }); }
+      if (p === '/api/upload' && req.method === 'POST') {
+        const b = await readBody(req, UPLOAD_BODY_LIMIT);
+        if (b.__tooLarge) return send(res, 413, { ok: false, error: 'file too large (max 10MB)' });
+        const stored = storeFile(me.id, b.name, b.mime, b.dataBase64);
+        if (stored.error) return send(res, stored.code, { ok: false, error: stored.error });
+        return send(res, 201, { ok: true, file: fileMeta(stored.file) });
+      }
+      const fileDl = /^\/api\/files\/([A-Za-z0-9_-]+)$/.exec(p);
+      if (fileDl && req.method === 'GET') {
+        const f = db.files.find(x => x.id === fileDl[1]);
+        const fp = f && path.join(UPLOAD_DIR, f.id);
+        if (!f || !fs.existsSync(fp)) return send(res, 404, { ok: false, error: 'file not found' });
+        const inline = /^image\//.test(f.mime);
+        res.writeHead(200, { 'Content-Type': f.mime, 'Content-Length': fs.statSync(fp).size,
+          'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="${f.name.replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(f.name)}`,
+          'X-Content-Type-Options': 'nosniff', 'Access-Control-Allow-Origin': '*' });
+        return fs.createReadStream(fp).pipe(res);
+      }
       if (p === '/api/users' && req.method === 'GET') {
         const q = (url.searchParams.get('q') || '').toLowerCase();
         const users = db.users.filter(u => u.id !== me.id && (!q || u.username.includes(q) || u.displayName.toLowerCase().includes(q))).map(u => pubUser(u)); // not .map(pubUser): index would leak email
@@ -278,17 +338,25 @@ const server = http.createServer(async (req, res) => {
           if (!chat.members.includes(me.id)) return send(res, 403, { ok: false, error: 'join/subscribe first' });
           if (chat.type === 'channel' && chat.ownerId !== me.id && !(chat.admins || []).includes(me.id))
             return send(res, 403, { ok: false, error: 'only the channel owner/admins can post' });
-          const b = await readBody(req); if (!String(b.text || '').trim()) return send(res, 400, { ok: false, error: 'text required' });
-          const msg = addMessage(chat, me.id, b.text);
+          const b = await readBody(req);
+          let attachment = null;
+          if (b.attachment && b.attachment.fileId) {
+            const f = db.files.find(x => x.id === String(b.attachment.fileId));
+            if (!f) return send(res, 404, { ok: false, error: 'file not found' });
+            attachment = attachmentOf(f);
+          }
+          if (!String(b.text || '').trim() && !attachment) return send(res, 400, { ok: false, error: 'text or attachment required' });
+          const msg = addMessage(chat, me.id, b.text || '', attachment);
           // Built-in bot commands in a private bot chat. Other text is left
           // for the owner's own program (e.g. Python via getUpdates) to handle.
           const bot = chat.type === 'bot' ? db.bots.find(x => chat.members.includes(x.id)) : null;
           if (bot) {
-            const t = String(b.text).trim();
+            const t = String(b.text || '').trim();
             const reply = t.startsWith('/start') ? `أهلاً! أنا ${bot.name}. اكتب /help لعرض الأوامر.` :
               t.startsWith('/help') ? 'الأوامر: /start /help /id /echo نص' :
               t.startsWith('/id') ? `Chat ID مالك: ${me.chatId}\nBot ID: ${bot.id}\nاسم البوت: @${bot.username}` :
-              t.startsWith('/echo ') ? t.slice(6) : null;
+              t.startsWith('/echo ') ? t.slice(6) :
+              attachment ? `وصلني الملف «${attachment.name}» 📎` : null;
             if (reply) setTimeout(() => addMessage(chat, bot.id, reply), 400);
           }
           return send(res, 201, { ok: true, message: msg });
