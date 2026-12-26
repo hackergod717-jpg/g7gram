@@ -275,7 +275,7 @@ async function api(path,opts={}){
   catch(e){throw new Error('تعذر الاتصال بالخادم. تأكد من الإنترنت، وإذا كان الخادم المجاني نائماً انتظر حوالي دقيقة وحاول مجدداً.')}
   const d=await r.json().catch(()=>({}));
   if(r.status===401&&S.token){logout(false);throw new Error('انتهت الجلسة، سجّل دخولك مجدداً.')}
-  if(!r.ok)throw new Error(d.error||('HTTP '+r.status));
+  if(!r.ok){const map={'invalid email or password':'الإيميل أو كلمة السر غير صحيحة. إذا أول مرة، اضغط «إنشاء حساب» أولاً.','valid email required':'اكتب إيميل صحيح.','username: 3-32 chars a-z 0-9 _':'اسم المستخدم لازم يكون بالإنجليزي فقط (a-z و0-9 و_) ومن 3 إلى 32 حرف.','password at least 6 chars':'كلمة السر لازم تكون 6 أحرف أو أكثر.','email already registered':'هذا الإيميل مسجل قبل، جرّب تسجيل الدخول.','username taken':'اسم المستخدم مأخوذ، اختر غيره.'};throw new Error(map[d.error]||d.error||('HTTP '+r.status))}
   return d;
 }
 const typeLabel=c=>c.type==='group'?'مجموعة 👥':c.type==='channel'?'قناة 📣':c.isBot?'بوت 🤖':'خاصة';
@@ -329,7 +329,7 @@ $('authBtn').onclick=async()=>{
     S.token=d.token;S.me=d.user;save();showApp();showView('chats');
     toast(authMode==='register'?('تم إنشاء الحساب ✓ Chat ID: '+d.user.chatId):'أهلاً بعودتك ✓');
   }catch(e){authError(e.message)}
-  finally{$('authBtn').disabled=false;setAuthMode(authMode)}
+  finally{$('authBtn').disabled=false;$('authBtn').textContent=authMode==='login'?'تسجيل الدخول':'إنشاء الحساب والدخول'}
 };
 function logout(notify=true){S.token='';S.me=null;currentChat=null;save();if(ws)try{ws.close()}catch{} closePane();showAuth();if(notify)toast('تم تسجيل الخروج')}
 $('logoutBtn').onclick=()=>logout(true);

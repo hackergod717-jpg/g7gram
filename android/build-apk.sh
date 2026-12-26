@@ -14,7 +14,7 @@ mkdir -p "$WORK/assets" "$WORK/classes" "$(dirname "$OUT")"
 cp ../index.html ../logo.svg ../logo.png "$WORK/assets/"
 "$BT/aapt2" compile --dir res -o "$WORK/res.zip"
 "$BT/aapt2" link -o "$WORK/unsigned.apk" -I "$AJAR" --manifest AndroidManifest.xml \
-  -A "$WORK/assets" "$WORK/res.zip" --min-sdk-version 24 --target-sdk-version 34 --version-code 3 --version-name 0.3
+  -A "$WORK/assets" "$WORK/res.zip" --min-sdk-version 24 --target-sdk-version 34 --version-code 4 --version-name 0.4
 "$JAVA_HOME/bin/javac" -source 8 -target 8 -bootclasspath "$AJAR" -d "$WORK/classes" src/com/g7gram/app/MainActivity.java
 "$BT/d8" --lib "$AJAR" --output "$WORK" "$WORK"/classes/com/g7gram/app/*.class
 (cd "$WORK" && zip -q unsigned.apk classes.dex)
