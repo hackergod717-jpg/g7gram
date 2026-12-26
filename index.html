@@ -246,12 +246,11 @@ body.dark #connBar{background:#3a2f12;color:#fcd34d}
 'use strict';
 /* =====================================================================
    إعداد الخادم — عدّل هنا فقط بعد النشر:
-   ضع رابط خدمة Render النهائي بين علامتي التنصيص، مثال:
-   const DEFAULT_SERVER_URL = 'https://g7gram.onrender.com';
+   رابط خادم G7gram المنشور على Railway:
    إذا بقي فارغاً: عند فتح التطبيق من رابط الخادم نفسه يستخدم نفس الرابط
    تلقائياً (same-origin)، وداخل APK يُستخدم آخر رابط محفوظ من الإعدادات.
    ===================================================================== */
-const DEFAULT_SERVER_URL = '';
+const DEFAULT_SERVER_URL = 'https://g7gram-production.up.railway.app';
 
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));

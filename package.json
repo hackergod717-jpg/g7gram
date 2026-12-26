@@ -1,0 +1,10 @@
+{
+  "name": "g7gram",
+  "version": "0.3.0",
+  "private": true,
+  "description": "G7gram server (code in server/)",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "start": "npm --prefix server start"
+  }
+}
