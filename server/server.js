@@ -1,7 +1,9 @@
 'use strict';
-/* G7gram server v3 — original app, NOT Telegram. No Telegram servers/tokens.
+/* G7gram server v4 — original app, NOT Telegram. No Telegram servers/tokens.
    v2: groups, channels, login-first client, Python-friendly Bot API.
-   v3: file sending (users + bots), 10MB limit. */
+   v3: file sending (users + bots), 10MB limit.
+   v4: file bytes live inside the saved state (Postgres JSONB), so uploaded
+   files survive redeploys/restarts instead of dying with the temp disk. */
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -85,9 +87,13 @@ function storeFile(ownerId, name, mime, dataBase64) {
   if (!buf.length) return { code: 400, error: 'empty file' };
   if (buf.length > MAX_FILE_BYTES) return { code: 413, error: 'file too large (max 10MB)' };
   const id = 'f' + rand(16);
-  fs.writeFileSync(path.join(UPLOAD_DIR, id), buf);
+  // v4: keep the bytes in the saved state itself (base64). With DATABASE_URL
+  // that state is Postgres, so files persist across redeploys; the disk copy
+  // is only a cache and is no longer required for downloads.
+  try { fs.writeFileSync(path.join(UPLOAD_DIR, id), buf); } catch (e) { /* cache only */ }
   const file = { id, name: sanitizeFileName(name), size: buf.length,
-    mime: String(mime || 'application/octet-stream').slice(0, 120), ownerId, createdAt: now() };
+    mime: String(mime || 'application/octet-stream').slice(0, 120), ownerId, createdAt: now(),
+    dataBase64: buf.toString('base64') };
   db.files.push(file); save();
   return { file };
 }
@@ -132,7 +138,7 @@ const server = http.createServer(async (req, res) => {
   const p = url.pathname;
   if (req.method === 'OPTIONS') return send(res, 200, { ok: true });
   try {
-    if (p === '/health') return send(res, 200, { ok: true, app: 'G7gram', version: 3, users: db.users.length, files: db.files.length,
+    if (p === '/health') return send(res, 200, { ok: true, app: 'G7gram', version: 4, filesPersistent: true, users: db.users.length, files: db.files.length,
       groups: db.chats.filter(c => c.type === 'group').length, channels: db.chats.filter(c => c.type === 'channel').length, time: now() });
 
     // ---- Bot API (our own system): /bot<token>/getMe | sendMessage | getUpdates
@@ -230,13 +236,21 @@ const server = http.createServer(async (req, res) => {
       const fileDl = /^\/api\/files\/([A-Za-z0-9_-]+)$/.exec(p);
       if (fileDl && req.method === 'GET') {
         const f = db.files.find(x => x.id === fileDl[1]);
-        const fp = f && path.join(UPLOAD_DIR, f.id);
-        if (!f || !fs.existsSync(fp)) return send(res, 404, { ok: false, error: 'file not found' });
+        if (!f) return send(res, 404, { ok: false, error: 'file not found' });
+        // v4: serve from saved state first; fall back to the old disk copy
+        // for files uploaded before v4, and backfill them into the state.
+        let buf = f.dataBase64 ? Buffer.from(f.dataBase64, 'base64') : null;
+        if (!buf) {
+          const fp = path.join(UPLOAD_DIR, f.id);
+          if (!fs.existsSync(fp)) return send(res, 404, { ok: false, error: 'file not found' });
+          buf = fs.readFileSync(fp);
+          f.dataBase64 = buf.toString('base64'); save();
+        }
         const inline = /^image\//.test(f.mime);
-        res.writeHead(200, { 'Content-Type': f.mime, 'Content-Length': fs.statSync(fp).size,
+        res.writeHead(200, { 'Content-Type': f.mime, 'Content-Length': buf.length,
           'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="${f.name.replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(f.name)}`,
           'X-Content-Type-Options': 'nosniff', 'Access-Control-Allow-Origin': '*' });
-        return fs.createReadStream(fp).pipe(res);
+        return res.end(buf);
       }
       if (p === '/api/users' && req.method === 'GET') {
         const q = (url.searchParams.get('q') || '').toLowerCase();
