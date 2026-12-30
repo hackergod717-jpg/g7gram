@@ -1,9 +1,10 @@
 'use strict';
-/* G7gram server v4 — original app, NOT Telegram. No Telegram servers/tokens.
+/* G7gram server v5 — original app, NOT Telegram. No Telegram servers/tokens.
    v2: groups, channels, login-first client, Python-friendly Bot API.
    v3: file sending (users + bots), 10MB limit.
    v4: file bytes live inside the saved state (Postgres JSONB), so uploaded
-   files survive redeploys/restarts instead of dying with the temp disk. */
+   files survive redeploys/restarts instead of dying with the temp disk.
+   v5: emoji reactions on messages; edit/delete your own messages. */
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -74,7 +75,7 @@ const personById = id => db.users.find(u => u.id === id) || db.bots.find(b => b.
 const personName = id => { const p = personById(id); return p ? (p.displayName || p.name) : 'مستخدم'; };
 // Group/channel public Chat ID (negative, Telegram-style numbering but our own system)
 const groupChatId = chat => chat.chatId || (-(1000000000 + chat.id));
-function msgView(m) { const p = personById(m.fromId); return { ...m, fromName: personName(m.fromId), fromUsername: p ? p.username : '', isBot: !!(p && p.isBot) }; }
+function msgView(m) { const p = personById(m.fromId); return { ...m, reactions: Array.isArray(m.reactions) ? m.reactions : [], fromName: personName(m.fromId), fromUsername: p ? p.username : '', isBot: !!(p && p.isBot) }; }
 function sanitizeFileName(name) {
   const base = String(name || 'file').split(/[\\/]/).pop().replace(/[\u0000-\u001f\u007f<>:"|?*]/g, '_').trim().slice(0, 180);
   return base && base !== '.' && base !== '..' ? base : 'file';
@@ -101,7 +102,7 @@ const fileMeta = f => ({ id: f.id, fileId: f.id, name: f.name, size: f.size, mim
 const attachmentOf = f => ({ fileId: f.id, name: f.name, size: f.size, mime: f.mime });
 function addMessage(chat, fromId, text, attachment = null) {
   const msg = { id: ++db.seq.msg, chatId: chat.id, fromId, text: String(text || '').slice(0, 4000),
-    ...(attachment ? { attachment } : {}), createdAt: now(), readBy: [fromId] };
+    ...(attachment ? { attachment } : {}), reactions: [], createdAt: now(), readBy: [fromId] };
   db.messages.push(msg); chat.lastMessageAt = msg.createdAt; save();
   const view = msgView(msg);
   chat.members.forEach(mid => { if (mid !== fromId) pushTo(mid, { type: 'message', chatId: chat.id, message: view }); });
@@ -138,7 +139,7 @@ const server = http.createServer(async (req, res) => {
   const p = url.pathname;
   if (req.method === 'OPTIONS') return send(res, 200, { ok: true });
   try {
-    if (p === '/health') return send(res, 200, { ok: true, app: 'G7gram', version: 4, filesPersistent: true, users: db.users.length, files: db.files.length,
+    if (p === '/health') return send(res, 200, { ok: true, app: 'G7gram', version: 5, filesPersistent: true, users: db.users.length, files: db.files.length,
       groups: db.chats.filter(c => c.type === 'group').length, channels: db.chats.filter(c => c.type === 'channel').length, time: now() });
 
     // ---- Bot API (our own system): /bot<token>/getMe | sendMessage | getUpdates
@@ -375,6 +376,41 @@ const server = http.createServer(async (req, res) => {
           }
           return send(res, 201, { ok: true, message: msg });
         }
+      }
+      // ---- v5: reactions + edit/delete own messages ----
+      const msgOp = /^\/api\/chats\/(\d+)\/messages\/(\d+)(?:\/(react))?$/.exec(p);
+      if (msgOp) {
+        const chat = db.chats.find(c => c.id === Number(msgOp[1]));
+        const msg = db.messages.find(m => m.id === Number(msgOp[2]) && m.chatId === Number(msgOp[1]));
+        if (!chat || !msg || (!chat.members.includes(me.id) && chat.type !== 'channel'))
+          return send(res, 404, { ok: false, error: 'message not found' });
+        const broadcast = (type) => chat.members.forEach(mid => { if (mid !== me.id) pushTo(mid, { type, chatId: chat.id, message: msgView(msg) }); });
+        if (msgOp[3] === 'react' && req.method === 'POST') {
+          if (!chat.members.includes(me.id)) return send(res, 403, { ok: false, error: 'join/subscribe first' });
+          const b = await readBody(req);
+          const emoji = String(b.emoji || '').trim().slice(0, 16);
+          if (!Array.isArray(msg.reactions)) msg.reactions = [];
+          const i = msg.reactions.findIndex(r => r.userId === me.id);
+          if (!emoji || (i >= 0 && msg.reactions[i].emoji === emoji)) { if (i >= 0) msg.reactions.splice(i, 1); }
+          else if (i >= 0) msg.reactions[i].emoji = emoji;
+          else msg.reactions.push({ userId: me.id, emoji });
+          save(); broadcast('reaction');
+          return send(res, 200, { ok: true, message: msgView(msg) });
+        }
+        if (!msgOp[3] && req.method === 'PATCH') {
+          if (msg.fromId !== me.id) return send(res, 403, { ok: false, error: 'you can only edit your own messages' });
+          const b = await readBody(req);
+          const text = String(b.text || '').trim().slice(0, 4000);
+          if (!text && !msg.attachment) return send(res, 400, { ok: false, error: 'text required' });
+          msg.text = text; msg.editedAt = now(); save(); broadcast('message_updated');
+          return send(res, 200, { ok: true, message: msgView(msg) });
+        }
+        if (!msgOp[3] && req.method === 'DELETE') {
+          if (msg.fromId !== me.id) return send(res, 403, { ok: false, error: 'you can only delete your own messages' });
+          db.messages = db.messages.filter(m => m.id !== msg.id); save(); broadcast('message_deleted');
+          return send(res, 200, { ok: true, deletedId: msg.id });
+        }
+        return send(res, 405, { ok: false, error: 'method not allowed' });
       }
       if (p === '/api/bots' && req.method === 'GET') return send(res, 200, { ok: true, bots: db.bots.filter(b => b.ownerId === me.id).map(pubBot) });
       if (p === '/api/bots' && req.method === 'POST') {

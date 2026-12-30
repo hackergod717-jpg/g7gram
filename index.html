@@ -86,6 +86,11 @@ label{display:block;margin:12px 0 6px;font-weight:700;font-size:14px}
 #attachChip button{background:#fee2e2;color:#991b1b;border-radius:50%;width:36px;height:36px;min-height:36px;flex:0 0 36px}
 .filecard{display:flex;align-items:center;gap:10px;background:#00000010;border-radius:12px;padding:10px;margin:2px 0 4px;text-decoration:none;color:inherit;min-width:min(260px,70vw)}
 .filecard .fic{font-size:30px;flex:0 0 auto}.filecard .fnm{font-weight:800;word-break:break-all}.filecard .fsz{color:var(--muted);font-size:12.5px}
+.msg .acts{display:flex;gap:2px;margin-top:4px;flex-wrap:wrap}
+.msg .acts button{background:#00000010;border-radius:99px;padding:2px 7px;font-size:13px;min-height:28px}
+.msg .rx{display:flex;gap:4px;margin-top:4px;flex-wrap:wrap}
+.msg .rx span{background:#00000014;border-radius:99px;padding:1px 8px;font-size:13px}
+.msg .rx span.me{outline:2px solid var(--blue)}
 .msg img.att{max-width:min(320px,72vw);max-height:340px;border-radius:12px;display:block;margin:2px 0 4px}
 .hero{text-align:center;padding:26px 20px 6px}.hero img{width:104px;height:104px;border-radius:28px}
 .profeat{display:flex;gap:10px;padding:12px 0;border-bottom:1px solid var(--line)}
@@ -430,11 +435,40 @@ function attachmentHtml(a){
   if(/^image\//.test(a.mime||''))return `<a href="${url}" target="_blank" rel="noopener"><img class="att" src="${url}" alt="${esc(a.name)}"></a>`;
   return `<a class="filecard" href="${url}" download="${esc(a.name)}"><span class="fic">📄</span><span><span class="fnm">${esc(a.name)}</span><br><span class="fsz">${fmtSize(a.size||0)} · اضغط للتنزيل ⬇️</span></span></a>`;
 }
+const REACTS=['❤️','👍','😂','😮','😢','🔥'];
+function reactionsHtml(m){
+  const rx=Array.isArray(m.reactions)?m.reactions:[];
+  if(!rx.length)return '';
+  const by={};rx.forEach(r=>{by[r.emoji]=by[r.emoji]||{n:0,me:false};by[r.emoji].n++;if(r.userId===me().id)by[r.emoji].me=true});
+  return `<span class="rx">${Object.entries(by).map(([e,v])=>`<span class="${v.me?'me':''}">${e} ${v.n}</span>`).join('')}</span>`;
+}
 function msgHtml(m){
   const mine=m.fromId===me().id;
   const showSender=!mine&&currentChat&&(currentChat.type==='group'||currentChat.type==='channel');
-  return `<div class="msg ${mine?'mine':''}">${showSender?`<span class="sender">${esc(m.fromName||'')}</span>`:''}${attachmentHtml(m.attachment)}${esc(m.text||'')}<span class="t">${fmtTime(m.createdAt)} ${mine?'✓✓':''}</span></div>`;
+  const acts=m.id?`<span class="acts">${REACTS.map(e=>`<button data-act="react" data-mid="${m.id}" data-emoji="${e}" title="تفاعل">${e}</button>`).join('')}${mine?`<button data-act="edit" data-mid="${m.id}" title="تعديل">✏️</button><button data-act="del" data-mid="${m.id}" title="حذف">🗑️</button>`:''}</span>`:'';
+  return `<div class="msg ${mine?'mine':''}" data-mid="${m.id||''}">${showSender?`<span class="sender">${esc(m.fromName||'')}</span>`:''}${attachmentHtml(m.attachment)}<span class="mtext">${esc(m.text||'')}</span>${reactionsHtml(m)}<span class="t">${fmtTime(m.createdAt)}${m.editedAt?' · معدّلة':''} ${mine?'✓✓':''}</span>${acts}</div>`;
 }
+function replaceMsg(m){const el=document.querySelector(`#msgs .msg[data-mid="${m.id}"]`);if(el)el.outerHTML=msgHtml(m)}
+let editingMsgId=null;
+$('msgs').addEventListener('click',async e=>{
+  const btn=e.target.closest('button[data-act]');if(!btn||!currentChat)return;
+  const mid=Number(btn.dataset.mid),chatId=currentChat.id;
+  try{
+    if(btn.dataset.act==='react'){
+      const d=await api(`/api/chats/${chatId}/messages/${mid}/react`,{method:'POST',body:JSON.stringify({emoji:btn.dataset.emoji})});
+      replaceMsg(d.message);
+    }else if(btn.dataset.act==='del'){
+      if(!confirm('تحذف هذي الرسالة؟'))return;
+      await api(`/api/chats/${chatId}/messages/${mid}`,{method:'DELETE'});
+      const el=document.querySelector(`#msgs .msg[data-mid="${mid}"]`);if(el)el.remove();
+      toast('انحذفت الرسالة 🗑️');renderChats();
+    }else if(btn.dataset.act==='edit'){
+      const el=document.querySelector(`#msgs .msg[data-mid="${mid}"] .mtext`);
+      editingMsgId=mid;$('msgInput').value=el?el.textContent:'';
+      $('msgInput').placeholder='عدّل رسالتك واضغط إرسال…';$('msgInput').focus();
+    }
+  }catch(err){toast(err.message)}
+});
 function scrollMsgs(){$('msgs').scrollTop=$('msgs').scrollHeight}
 function paintChatHead(){
   const c=currentChat;if(!c)return;
@@ -480,10 +514,20 @@ $('composer').onsubmit=async e=>{e.preventDefault();
   const text=$('msgInput').value.trim();if((!text&&!pendingFile)||!currentChat)return;
   const chatId=currentChat.id,file=pendingFile;
   $('msgInput').value='';
+  if(editingMsgId&&!file){
+    const mid=editingMsgId;editingMsgId=null;$('msgInput').placeholder='اكتب رسالة…';
+    try{const d=await api(`/api/chats/${chatId}/messages/${mid}`,{method:'PATCH',body:JSON.stringify({text})});
+      replaceMsg(d.message);toast('تعدّلت الرسالة ✏️');renderChats();}
+    catch(err){toast(err.message)}
+    return;
+  }
   const empty=$('msgs .empty');if(empty)empty.remove();
   if(!file){
-    $('msgs').insertAdjacentHTML('beforeend',msgHtml({text,fromId:me().id,createdAt:Date.now()}));scrollMsgs();
-    try{await api('/api/chats/'+chatId+'/messages',{method:'POST',body:JSON.stringify({text})});renderChats();}
+    const tmpId='tmp'+Date.now();
+    $('msgs').insertAdjacentHTML('beforeend',msgHtml({id:tmpId,text,fromId:me().id,createdAt:Date.now()}));scrollMsgs();
+    try{const d=await api('/api/chats/'+chatId+'/messages',{method:'POST',body:JSON.stringify({text})});
+      const el=document.querySelector(`#msgs .msg[data-mid="${tmpId}"]`);if(el)el.outerHTML=msgHtml(d.message);
+      renderChats();}
     catch(err){toast(err.message)}
     return;
   }
@@ -547,6 +591,9 @@ function connectWs(){if(ws)try{ws.close()}catch{}
       else toast('رسالة جديدة 💬');
       renderChats();}
     if(d.type==='chat_updated')renderChats();
+    if((d.type==='reaction'||d.type==='message_updated')&&currentChat&&d.chatId===currentChat.id)replaceMsg(d.message);
+    if(d.type==='message_deleted'&&currentChat&&d.chatId===currentChat.id){
+      const el=document.querySelector(`#msgs .msg[data-mid="${d.message.id}"]`);if(el)el.remove();renderChats();}
     if(d.type==='typing'&&currentChat&&d.chatId===currentChat.id){
       $('typing').style.display='block';setTimeout(()=>$('typing').style.display='none',1500)}
   }catch{}};
