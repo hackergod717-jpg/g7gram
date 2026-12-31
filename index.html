@@ -161,6 +161,19 @@ body.dark .msg.mine .t{color:#7fb2e5}
 .card{border:0;box-shadow:0 1px 2px #00000014;border-radius:14px}
 .view{background:var(--input)}
 body.dark .view{background:#0e1621}
+
+/* voice messages + calls */
+.voice{display:flex;align-items:center;gap:8px;min-width:min(250px,68vw)}
+.voice audio{height:38px;flex:1;min-width:0}
+.voice .vdur{font-size:12.5px;color:var(--muted);white-space:nowrap}
+#micBtn.rec{background:#e53935;color:#fff;animation:pulse 1s infinite}
+@keyframes pulse{50%{opacity:.55}}
+#callOverlay{position:fixed;inset:0;background:linear-gradient(180deg,#1c2b3a,#0e1621);color:#fff;display:none;place-items:center;z-index:30;text-align:center;padding:24px}
+#callOverlay.open{display:grid}
+#callOverlay .cav{width:110px;height:110px;border-radius:50%;background:var(--grad);display:grid;place-items:center;font-size:46px;font-weight:800;margin:0 auto 16px}
+#callOverlay .cbtns{display:flex;gap:26px;justify-content:center;margin-top:34px}
+#callOverlay .cbtn{width:64px;height:64px;border-radius:50%;font-size:27px;color:#fff}
+.cbtn.end{background:#e53935}.cbtn.accept{background:#0acb6b}.cbtn.mute{background:#ffffff2b}
 </style>
 </head>
 <body>
@@ -235,6 +248,7 @@ body.dark .view{background:#0e1621}
         <button class="iconbtn" id="backBtn">→</button>
         <div class="av" id="chatAv" style="width:46px;height:46px;flex-basis:46px">؟</div>
         <div class="meta"><div class="name" id="chatTitle"></div><div class="small" id="chatSub"></div></div>
+        <button class="iconbtn" id="callBtn" title="اتصال صوتي">📞</button>
         <button class="btn2" id="infoBtn">معلومات</button>
       </div>
       <div id="pinnedBar" title="الرسالة المثبتة"><span>📌</span><span class="pinTxt" id="pinnedTxt"></span></div>
@@ -246,6 +260,7 @@ body.dark .view{background:#0e1621}
         <button class="attachbtn" type="button" id="attachBtn" title="إرفاق ملف">📎</button>
         <input type="file" id="fileInput" class="hidden">
         <input id="msgInput" placeholder="اكتب رسالة…" autocomplete="off">
+        <button class="attachbtn" type="button" id="micBtn" title="بصمة صوتية">🎤</button>
         <button class="send" type="submit" id="sendBtn" title="إرسال">➤</button>
       </form>
     </section>
@@ -317,6 +332,17 @@ body.dark .view{background:#0e1621}
 </div></div>
 <div class="toast" id="toast"></div>
 
+<div id="callOverlay"><div>
+  <div class="cav" id="callAv">؟</div>
+  <h2 id="callName">مكالمة</h2>
+  <div id="callState" class="small" style="color:#cfe3f5">…</div>
+  <div class="cbtns">
+    <button class="cbtn mute hidden" id="muteBtn" title="كتم">🔇</button>
+    <button class="cbtn accept hidden" id="acceptBtn" title="قبول">📞</button>
+    <button class="cbtn end" id="endBtn" title="إنهاء">📞</button>
+  </div>
+  <audio id="remoteAudio" autoplay></audio>
+</div></div>
 <script>
 'use strict';
 /* =====================================================================
@@ -493,6 +519,7 @@ function attachmentHtml(a){
   if(!a)return '';
   const url=fileUrl(a);
   if(/^image\//.test(a.mime||''))return `<a href="${url}" target="_blank" rel="noopener"><img class="att" src="${url}" alt="${esc(a.name)}"></a>`;
+  if(/^audio\//.test(a.mime||''))return `<span class="voice">🎤<audio controls preload="metadata" src="${url}" onloadedmetadata="this.nextElementSibling.textContent=fmtDur(this.duration)"></audio><span class="vdur">بصمة</span></span>`;
   return `<a class="filecard" href="${url}" download="${esc(a.name)}"><span class="fic">📄</span><span><span class="fnm">${esc(a.name)}</span><br><span class="fsz">${fmtSize(a.size||0)} · اضغط للتنزيل ⬇️</span></span></a>`;
 }
 const REACTS=['❤️','👍','😂','😮','😢','🔥'];
@@ -536,7 +563,7 @@ $('msgs').addEventListener('click',async e=>{
 function scrollMsgs(){$('msgs').scrollTop=$('msgs').scrollHeight}
 function paintChatHead(){
   const c=currentChat;if(!c)return;
-  $('chatTitle').textContent=c.title;$('chatAv').textContent=(c.title||'؟').trim().charAt(0);
+  $('chatTitle').textContent=c.title;$('callBtn').style.display=c.type==='private'?'':'none';$('chatAv').textContent=(c.title||'؟').trim().charAt(0);
   $('chatAv').className=avatarCls(c);$('chatAv').style.width='46px';$('chatAv').style.height='46px';$('chatAv').style.flexBasis='46px';
   $('chatSub').textContent=(c.type==='group'||c.type==='channel')
     ?`${typeLabel(c)} · ${c.memberCount} ${c.type==='channel'?'مشترك':'عضو'} · Chat ID: ${c.chatId}`
@@ -646,6 +673,99 @@ async function leaveChat(){if(!confirm('متأكد؟'))return;
   try{await api('/api/chats/'+currentChat.id+'/leave',{method:'POST',body:'{}'});
     $('infoModal').classList.remove('open');currentChat=null;closePane();showView('chats');toast('تمت المغادرة')}catch(e){toast(e.message)}}
 
+
+/* ---------- voice messages (بصمات) ---------- */
+const fmtDur=s=>{if(!isFinite(s))return 'بصمة';s=Math.round(s);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
+let mediaRec=null,recChunks=[],recStart=0,recTimer=null;
+$('micBtn').onclick=async()=>{
+  if(mediaRec&&mediaRec.state==='recording'){mediaRec.stop();return}
+  if(!currentChat)return;
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia({audio:true});
+    recChunks=[];mediaRec=new MediaRecorder(stream);
+    mediaRec.ondataavailable=e=>{if(e.data.size)recChunks.push(e.data)};
+    mediaRec.onstop=async()=>{
+      stream.getTracks().forEach(tr=>tr.stop());
+      clearInterval(recTimer);$('micBtn').classList.remove('rec');$('micBtn').textContent='🎤';
+      $('msgInput').placeholder='اكتب رسالة…';
+      const dur=Math.round((Date.now()-recStart)/1000);
+      if(dur<1||!recChunks.length)return toast('البصمة قصيرة جدًا');
+      const mime=mediaRec.mimeType||'audio/webm';
+      const ext=mime.includes('mp4')?'m4a':mime.includes('ogg')?'ogg':'webm';
+      const file=new File([new Blob(recChunks,{type:mime})],'voice-'+Date.now()+'.'+ext,{type:mime});
+      const chatId=currentChat.id;toast('جارٍ إرسال البصمة 🎤');
+      try{
+        const dataBase64=await fileToBase64(file);
+        const up=await api('/api/upload',{method:'POST',body:JSON.stringify({name:file.name,mime,dataBase64})});
+        const d=await api('/api/chats/'+chatId+'/messages',{method:'POST',body:JSON.stringify({text:'',attachment:{fileId:up.file.id}})});
+        if(currentChat&&currentChat.id===chatId){$('msgs').insertAdjacentHTML('beforeend',msgHtml(d.message));scrollMsgs();}
+        renderChats();
+      }catch(err){toast('فشل إرسال البصمة: '+err.message)}
+    };
+    mediaRec.start();recStart=Date.now();
+    $('micBtn').classList.add('rec');$('micBtn').textContent='⏹️';
+    recTimer=setInterval(()=>{$('msgInput').placeholder='🔴 يسجّل… '+fmtDur((Date.now()-recStart)/1000)+' — اضغط ⏹️ للإرسال'},500);
+  }catch(e){toast('تعذر الوصول للمايك — اسمح للمتصفح باستخدام الميكروفون')}
+};
+
+/* ---------- voice calls (WebRTC 1:1, STUN only) ---------- */
+let pc=null,localStream=null,callChatId=null,callPeerName='',pendingOffer=null,callTimerInt=null,callStartAt=0;
+const wsSend=o=>{if(ws&&ws.readyState===1)ws.send(JSON.stringify(o))};
+function callUI(state){
+  $('callOverlay').classList.add('open');
+  $('callName').textContent=callPeerName||'مكالمة';
+  $('callAv').textContent=(callPeerName||'؟').trim().charAt(0);
+  $('callState').textContent=state;
+  $('acceptBtn').classList.toggle('hidden',state!=='مكالمة واردة…');
+  $('muteBtn').classList.toggle('hidden',!localStream);
+}
+function endCallUI(){clearInterval(callTimerInt);$('callOverlay').classList.remove('open');
+  if(localStream)localStream.getTracks().forEach(t=>t.stop());
+  if(pc)pc.close();pc=null;localStream=null;callChatId=null;pendingOffer=null;
+  $('remoteAudio').srcObject=null;$('muteBtn').textContent='🔇';}
+async function makePc(){
+  pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'}]});
+  pc.onicecandidate=e=>{if(e.candidate)wsSend({type:'call_ice',chatId:callChatId,candidate:e.candidate})};
+  pc.ontrack=e=>{$('remoteAudio').srcObject=e.streams[0];
+    callStartAt=Date.now();callUI('متصل 0:00');
+    clearInterval(callTimerInt);callTimerInt=setInterval(()=>{$('callState').textContent='متصل '+fmtDur((Date.now()-callStartAt)/1000)},1000);};
+  pc.onconnectionstatechange=()=>{if(pc&&['failed','disconnected','closed'].includes(pc.connectionState)&&callChatId){toast('انقطعت المكالمة');endCallUI()}};
+  localStream=await navigator.mediaDevices.getUserMedia({audio:true});
+  localStream.getTracks().forEach(t=>pc.addTrack(t,localStream));
+}
+$('callBtn').onclick=async()=>{
+  if(!currentChat||currentChat.type!=='private')return toast('المكالمات للمحادثات الخاصة فقط');
+  if(callChatId)return;
+  callChatId=currentChat.id;callPeerName=currentChat.title;
+  try{await makePc();callUI('يتصل…');
+    const offer=await pc.createOffer();await pc.setLocalDescription(offer);
+    wsSend({type:'call_offer',chatId:callChatId,sdp:pc.localDescription});
+  }catch(e){toast('تعذر بدء المكالمة — اسمح بالمايكروفون');endCallUI()}
+};
+$('acceptBtn').onclick=async()=>{
+  if(!pendingOffer)return;
+  try{await makePc();callUI('جارٍ الاتصال…');
+    await pc.setRemoteDescription(pendingOffer.sdp);
+    const ans=await pc.createAnswer();await pc.setLocalDescription(ans);
+    wsSend({type:'call_answer',chatId:callChatId,sdp:pc.localDescription});
+    pendingOffer=null;
+  }catch(e){toast('تعذر قبول المكالمة');wsSend({type:'call_end',chatId:callChatId});endCallUI()}
+};
+$('endBtn').onclick=()=>{if(callChatId)wsSend({type:pendingOffer?'call_reject':'call_end',chatId:callChatId});endCallUI()};
+$('muteBtn').onclick=()=>{if(!localStream)return;const t=localStream.getAudioTracks()[0];t.enabled=!t.enabled;$('muteBtn').textContent=t.enabled?'🔇':'🔊'};
+async function onCallEvent(d){
+  if(d.type==='call_offer'){
+    if(callChatId){wsSend({type:'call_reject',chatId:d.chatId});return}
+    callChatId=d.chatId;callPeerName=d.fromName||'مكالمة';pendingOffer=d;callUI('مكالمة واردة…');
+    try{navigator.vibrate&&navigator.vibrate([300,150,300])}catch{}
+  }else if(d.type==='call_answer'&&pc&&d.chatId===callChatId){
+    await pc.setRemoteDescription(d.sdp);callUI('جارٍ الاتصال…');
+  }else if(d.type==='call_ice'&&pc&&d.chatId===callChatId){
+    try{await pc.addIceCandidate(d.candidate)}catch{}
+  }else if(d.type==='call_reject'&&d.chatId===callChatId){toast('رفض المكالمة');endCallUI()}
+  else if(d.type==='call_end'&&d.chatId===callChatId){toast('انتهت المكالمة');endCallUI()}
+}
+
 /* ---------- websocket ---------- */
 function connectWs(){if(ws)try{ws.close()}catch{}
   if(!S.token||!serverBase())return;
@@ -658,6 +778,7 @@ function connectWs(){if(ws)try{ws.close()}catch{}
       else toast('رسالة جديدة 💬');
       renderChats();}
     if(d.type==='chat_updated')renderChats();
+    if(typeof d.type==='string'&&d.type.startsWith('call_'))onCallEvent(d);
     if((d.type==='reaction'||d.type==='message_updated')&&currentChat&&d.chatId===currentChat.id)replaceMsg(d.message);
     if(d.type==='pinned'&&currentChat&&d.chatId===currentChat.id){currentChat.pinnedMessage=d.pinnedMessage;paintChatHead()}
     if(d.type==='message_deleted'&&currentChat&&d.chatId===currentChat.id){

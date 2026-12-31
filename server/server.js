@@ -153,7 +153,9 @@ const server = http.createServer(async (req, res) => {
       const botMsg = (m, chat) => { const from = personById(m.fromId); return {
         message_id: m.id, date: Math.floor(Date.parse(m.createdAt) / 1000), text: m.text,
         ...(m.attachment ? { document: { file_id: m.attachment.fileId, file_name: m.attachment.name,
-          mime_type: m.attachment.mime, file_size: m.attachment.size } } : {}),
+          mime_type: m.attachment.mime, file_size: m.attachment.size },
+          ...(/^audio\//.test(m.attachment.mime || '') ? { voice: { file_id: m.attachment.fileId,
+            mime_type: m.attachment.mime, file_size: m.attachment.size } } : {}) } : {}),
         from: { id: m.fromId, is_bot: !!(from && from.isBot), first_name: personName(m.fromId), username: from ? from.username : '' },
         chat: { id: (chat.type === 'group' || chat.type === 'channel') ? groupChatId(chat)
                       : (chat.members.find(id => id !== bot.id) ?? m.fromId),
@@ -475,6 +477,10 @@ wss.on('connection', (ws, req) => {
   ws.send(JSON.stringify({ type: 'hello', user: pubUser(me, true) }));
   ws.on('message', (data) => {
     try { const ev = JSON.parse(data);
+      if (typeof ev.type === 'string' && ev.type.startsWith('call_') && ev.chatId) {
+        const chat = db.chats.find(c => c.id === Number(ev.chatId) && c.type === 'private' && c.members.includes(me.id));
+        if (chat) chat.members.forEach(mid => { if (mid !== me.id) pushTo(mid, { ...ev, chatId: chat.id, fromId: me.id, fromName: personName(me.id) }); });
+      }
       if (ev.type === 'typing' && ev.chatId) {
         const chat = db.chats.find(c => c.id === Number(ev.chatId) && c.members.includes(me.id));
         if (chat) chat.members.forEach(mid => { if (mid !== me.id) pushTo(mid, { type: 'typing', chatId: chat.id, fromId: me.id }); });
