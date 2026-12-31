@@ -105,6 +105,62 @@ label{display:block;margin:12px 0 6px;font-weight:700;font-size:14px}
 .memberpick input{width:22px;height:22px;flex:0 0 22px}
 #connBar{display:none;background:#fef3c7;color:#92400e;padding:9px 14px;font-size:13.5px;line-height:1.7}
 body.dark #connBar{background:#3a2f12;color:#fcd34d}
+
+/* ===== v7: Telegram-style UI (original design, inspired layout) ===== */
+:root{--bg:#0e1621;--panel:#ffffff;--text:#000000;--muted:#707579;--line:#e6e6e6;--blue:#3390ec;--grad:linear-gradient(135deg,#37aee2,#1e96c8);--mine:#eeffde;--theirs:#ffffff;--input:#f4f4f5;--chatbg:#8bab6d;--sel:#3390ec}
+body.dark{--panel:#17212b;--text:#ffffff;--muted:#7f91a4;--line:#101921;--mine:#2b5278;--theirs:#182533;--input:#242f3d;--chatbg:#0e1621;--sel:#2b5278}
+#sidebar{background:var(--panel)}
+header{box-shadow:0 1px 2px #00000014;border-bottom:0;padding:8px 14px}
+header h1{font-size:19px;font-weight:700}
+.iconbtn{background:transparent;color:var(--muted);font-size:20px}
+.iconbtn:hover{background:var(--input)}
+.search{padding:6px 12px 8px}
+.search input{border:0;border-radius:99px;background:var(--input);padding:10px 16px;min-height:42px}
+.search input:focus{outline:2px solid var(--blue);background:var(--panel)}
+.actions{padding:2px 12px 8px}.actions button{border-radius:99px;background:var(--input);color:var(--blue);font-size:13.5px;padding:9px 6px}
+.chatrow{border-bottom:0;padding:9px 12px;gap:11px;border-radius:0}
+.chatrow:hover{background:var(--input)}
+.chatrow.sel{background:var(--sel);color:#fff}
+.chatrow.sel .last,.chatrow.sel .time{color:#ffffffcc}
+.chatrow.sel .badge{background:#fff;color:var(--blue)}
+.av{width:54px;height:54px;flex-basis:54px;font-size:21px}
+.name{font-weight:600;font-size:16px}
+.last{font-size:14.5px;margin-top:2px}
+.time{font-size:12.5px}
+.badge{background:#0acb6b;min-width:24px;height:24px;font-size:12.5px;font-weight:700;margin-inline-start:auto}
+.chatrow>div:last-child{display:flex;flex-direction:column;align-items:flex-end;gap:3px}
+nav{border-top:1px solid var(--line)}
+nav button.on{color:var(--blue)}
+.chathead{box-shadow:0 1px 2px #00000014;border-bottom:0;padding:7px 12px}
+#chatTitle{font-size:16.5px}
+#chatSub{color:var(--blue)}
+body.dark #chatSub{color:#6ab3f3}
+#pinnedBar{border-inline-start:3px solid var(--blue)}
+#msgs{background-color:var(--chatbg);background-image:radial-gradient(#ffffff22 1.2px,transparent 1.3px),radial-gradient(#00000014 1px,transparent 1.1px);background-size:26px 26px,38px 38px;background-position:0 0,13px 19px;padding:14px 10px;gap:3px}
+body.dark #msgs{background-image:radial-gradient(#ffffff10 1.2px,transparent 1.3px),radial-gradient(#00000030 1px,transparent 1.1px)}
+.msg{max-width:78%;padding:7px 11px 6px;border-radius:12px 12px 12px 4px;box-shadow:0 1px 1px #00000022;font-size:15.5px;line-height:1.45;position:relative}
+.msg.mine{border-radius:12px 12px 4px 12px}
+@media (min-width:768px){.msg{max-width:60%}}
+.msg .t{float:left;margin:10px 0 0 10px;font-size:11.5px;color:#5aa65a;direction:ltr}
+.msg:not(.mine) .t{color:var(--muted)}
+body.dark .msg.mine .t{color:#7fb2e5}
+.msg .sender{color:#e17076}
+.typing{background:transparent;color:#fff;text-shadow:0 1px 2px #0008}
+.composer{background:transparent;border-top:0;padding:8px 10px calc(8px + env(safe-area-inset-bottom));gap:8px}
+.composer input{border:0;border-radius:22px;background:var(--panel);padding:12px 16px;box-shadow:0 1px 2px #00000022;min-height:46px}
+.composer input:focus{outline:none}
+.attachbtn{background:var(--panel);color:var(--muted);width:46px;height:46px;min-height:46px;flex-basis:46px;box-shadow:0 1px 2px #00000022}
+.send{background:var(--blue);width:46px;height:46px;min-height:46px;flex-basis:46px;box-shadow:0 1px 3px #00000033;transform:scaleX(-1)}
+#attachChip{border-top:0;box-shadow:0 -1px 2px #00000014}
+#placeholder{background-color:var(--chatbg);color:#fff;text-shadow:0 1px 3px #0009}
+#placeholder img{border-radius:50%}
+.btn{background:var(--blue);border-radius:12px}
+.authtabs button.on{background:var(--blue)}
+#authView{background:linear-gradient(160deg,#37aee2,#1e96c8 60%,#0e7ab5)}
+.authcard{border-radius:16px}
+.card{border:0;box-shadow:0 1px 2px #00000014;border-radius:14px}
+.view{background:var(--input)}
+body.dark .view{background:#0e1621}
 </style>
 </head>
 <body>
