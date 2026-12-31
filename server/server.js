@@ -1,5 +1,5 @@
 'use strict';
-/* G7gram server v6 — original app, NOT Telegram. No Telegram servers/tokens.
+/* G7gram server v9 — original app, NOT Telegram. No Telegram servers/tokens.
    v2: groups, channels, login-first client, Python-friendly Bot API.
    v3: file sending (users + bots), 10MB limit.
    v4: file bytes live inside the saved state (Postgres JSONB), so uploaded
@@ -7,7 +7,8 @@
    v5: emoji reactions on messages; edit/delete your own messages.
    v6: pinned message per chat (banner, real-time, clears on delete).
    v7: Telegram-style UI, voice messages, WebRTC voice calls.
-   v8: reply with quote, forward, Saved Messages, in-chat search. */
+   v8: reply with quote, forward, Saved Messages, in-chat search.
+   v9: call fix (ICE queue client-side), ringing ack, offline-peer notice. */
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -68,7 +69,7 @@ function authUser(req, url) {
 }
 function makeSession(user) { const token = 'g7sess_' + rand(32); db.sessions.push({ tokenHash: hash(token), userId: user.id, createdAt: now() }); save(); return token; }
 const clients = new Map(); // userId -> Set(ws)
-function pushTo(userId, event) { const set = clients.get(userId); if (!set) return; const s = JSON.stringify(event); set.forEach(ws => { if (ws.readyState === 1) ws.send(s); }); }
+function pushTo(userId, event) { const set = clients.get(userId); if (!set) return 0; const s = JSON.stringify(event); let n = 0; set.forEach(ws => { if (ws.readyState === 1) { ws.send(s); n++; } }); return n; }
 function getOrCreateChat(aId, bId, type = 'private') {
   let chat = db.chats.find(c => c.type === type && c.members.length === 2 && c.members.includes(aId) && c.members.includes(bId));
   if (!chat) { chat = { id: ++db.seq.chat, type, members: [aId, bId], createdAt: now(), lastMessageAt: now() }; db.chats.push(chat); save(); }
@@ -152,7 +153,7 @@ const server = http.createServer(async (req, res) => {
   const p = url.pathname;
   if (req.method === 'OPTIONS') return send(res, 200, { ok: true });
   try {
-    if (p === '/health') return send(res, 200, { ok: true, app: 'G7gram', version: 8, filesPersistent: true, users: db.users.length, files: db.files.length,
+    if (p === '/health') return send(res, 200, { ok: true, app: 'G7gram', version: 9, filesPersistent: true, users: db.users.length, files: db.files.length,
       groups: db.chats.filter(c => c.type === 'group').length, channels: db.chats.filter(c => c.type === 'channel').length, time: now() });
 
     // ---- Bot API (our own system): /bot<token>/getMe | sendMessage | getUpdates
@@ -523,7 +524,11 @@ wss.on('connection', (ws, req) => {
     try { const ev = JSON.parse(data);
       if (typeof ev.type === 'string' && ev.type.startsWith('call_') && ev.chatId) {
         const chat = db.chats.find(c => c.id === Number(ev.chatId) && c.type === 'private' && c.members.includes(me.id));
-        if (chat) chat.members.forEach(mid => { if (mid !== me.id) pushTo(mid, { ...ev, chatId: chat.id, fromId: me.id, fromName: personName(me.id) }); });
+        if (chat) {
+          let delivered = 0;
+          chat.members.forEach(mid => { if (mid !== me.id) delivered += pushTo(mid, { ...ev, chatId: chat.id, fromId: me.id, fromName: personName(me.id) }); });
+          if (ev.type === 'call_offer' && delivered === 0) ws.send(JSON.stringify({ type: 'call_unavailable', chatId: chat.id }));
+        } else if (ev.type === 'call_offer') ws.send(JSON.stringify({ type: 'call_unavailable', chatId: Number(ev.chatId) }));
       }
       if (ev.type === 'typing' && ev.chatId) {
         const chat = db.chats.find(c => c.id === Number(ev.chatId) && c.members.includes(me.id));

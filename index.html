@@ -796,62 +796,147 @@ $('micBtn').onclick=async()=>{
   }catch(e){toast('تعذر الوصول للمايك — اسمح للمتصفح باستخدام الميكروفون')}
 };
 
-/* ---------- voice calls (WebRTC 1:1, STUN only) ---------- */
-let pc=null,localStream=null,callChatId=null,callPeerName='',pendingOffer=null,callTimerInt=null,callStartAt=0;
-const wsSend=o=>{if(ws&&ws.readyState===1)ws.send(JSON.stringify(o))};
-function callUI(state){
+/* ---------- voice calls (WebRTC 1:1, STUN only) v9: ringtone + notification + ICE queue ---------- */
+let pc=null,localStream=null,callChatId=null,callPeerName='',pendingOffer=null,pendingIce=[],remoteSet=false,isCaller=false;
+let callTimerInt=null,callStartAt=0,callTimeout=null,disconnectTimer=null,ringCtx=null,ringInt=null,callNotif=null;
+const wsSend=o=>{if(ws&&ws.readyState===1){ws.send(JSON.stringify(o));return true}return false};
+function callUI(state,showAccept){
   $('callOverlay').classList.add('open');
   $('callName').textContent=callPeerName||'مكالمة';
   $('callAv').textContent=(callPeerName||'؟').trim().charAt(0);
   $('callState').textContent=state;
-  $('acceptBtn').classList.toggle('hidden',state!=='مكالمة واردة…');
+  $('acceptBtn').classList.toggle('hidden',!showAccept);
   $('muteBtn').classList.toggle('hidden',!localStream);
 }
-function endCallUI(){clearInterval(callTimerInt);$('callOverlay').classList.remove('open');
+/* ringtone generated with WebAudio — no external files */
+function ringTone(freqs,dur,vol){
+  if(!ringCtx)return;
+  const t=ringCtx.currentTime,g=ringCtx.createGain();
+  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol,t+0.03);
+  g.gain.setValueAtTime(vol,t+dur-0.05);g.gain.linearRampToValueAtTime(0,t+dur);
+  g.connect(ringCtx.destination);
+  freqs.forEach(f=>{const o=ringCtx.createOscillator();o.type='sine';o.frequency.value=f;o.connect(g);o.start(t);o.stop(t+dur+0.05)});
+}
+function startRing(kind){
+  stopRing();
+  try{ringCtx=new (window.AudioContext||window.webkitAudioContext)();if(ringCtx.resume)ringCtx.resume()}catch{ringCtx=null}
+  if(kind==='in'){
+    const burst=()=>{ringTone([880],0.35,0.16);setTimeout(()=>ringTone([1174],0.35,0.16),380);
+      setTimeout(()=>ringTone([880],0.35,0.16),760);setTimeout(()=>ringTone([1174],0.5,0.16),1140);
+      try{navigator.vibrate&&navigator.vibrate([400,200,400,200,400])}catch{}};
+    burst();ringInt=setInterval(burst,2600);
+  }else{
+    const burst=()=>ringTone([440,480],1.2,0.07);
+    burst();ringInt=setInterval(burst,4000);
+  }
+}
+function stopRing(){
+  if(ringInt){clearInterval(ringInt);ringInt=null}
+  if(ringCtx){try{ringCtx.close()}catch{}ringCtx=null}
+  try{navigator.vibrate&&navigator.vibrate(0)}catch{}
+}
+function showCallNotif(){
+  try{if(window.G7Native&&G7Native.incomingCall)G7Native.incomingCall(callPeerName||'مكالمة')}catch{}
+  try{
+    if('Notification' in window&&Notification.permission==='granted'){
+      callNotif=new Notification('📞 مكالمة واردة',{body:(callPeerName||'شخص')+' يتصل بيك على G7gram',tag:'g7gram-call',requireInteraction:true});
+      callNotif.onclick=()=>{window.focus();callNotif&&callNotif.close()};
+    }
+  }catch{}
+}
+function endCallUI(){
+  clearInterval(callTimerInt);clearTimeout(callTimeout);clearTimeout(disconnectTimer);
+  stopRing();if(callNotif){try{callNotif.close()}catch{}callNotif=null}
+  try{if(window.G7Native&&G7Native.stopCall)G7Native.stopCall()}catch{}
+  $('callOverlay').classList.remove('open');
   if(localStream)localStream.getTracks().forEach(t=>t.stop());
-  if(pc)pc.close();pc=null;localStream=null;callChatId=null;pendingOffer=null;
-  $('remoteAudio').srcObject=null;$('muteBtn').textContent='🔇';}
+  if(pc)pc.close();
+  pc=null;localStream=null;callChatId=null;pendingOffer=null;pendingIce=[];remoteSet=false;isCaller=false;callStartAt=0;
+  $('remoteAudio').srcObject=null;$('muteBtn').textContent='🔇';
+}
+function armCallTimeout(){
+  clearTimeout(callTimeout);
+  callTimeout=setTimeout(()=>{
+    if(!callChatId||callStartAt)return;
+    if(isCaller){wsSend({type:'call_end',chatId:callChatId});toast('ما رد الطرف الثاني 📞')}
+    else{wsSend({type:'call_reject',chatId:callChatId});toast('مكالمة فائتة 📞')}
+    endCallUI();
+  },45000);
+}
+async function flushIce(){
+  const q=pendingIce;pendingIce=[];
+  for(const c of q){try{await pc.addIceCandidate(c)}catch{}}
+}
 async function makePc(){
-  pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'}]});
+  pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'},{urls:'stun:stun2.l.google.com:19302'}]});
   pc.onicecandidate=e=>{if(e.candidate)wsSend({type:'call_ice',chatId:callChatId,candidate:e.candidate})};
-  pc.ontrack=e=>{$('remoteAudio').srcObject=e.streams[0];
-    callStartAt=Date.now();callUI('متصل 0:00');
-    clearInterval(callTimerInt);callTimerInt=setInterval(()=>{$('callState').textContent='متصل '+fmtDur((Date.now()-callStartAt)/1000)},1000);};
-  pc.onconnectionstatechange=()=>{if(pc&&['failed','disconnected','closed'].includes(pc.connectionState)&&callChatId){toast('انقطعت المكالمة');endCallUI()}};
-  localStream=await navigator.mediaDevices.getUserMedia({audio:true});
+  pc.ontrack=e=>{
+    $('remoteAudio').srcObject=e.streams[0];
+    const p=$('remoteAudio').play&&$('remoteAudio').play();if(p&&p.catch)p.catch(()=>{});
+    if(!callStartAt){
+      stopRing();clearTimeout(callTimeout);callStartAt=Date.now();callUI('متصل 0:00');
+      clearInterval(callTimerInt);
+      callTimerInt=setInterval(()=>{$('callState').textContent='متصل '+fmtDur((Date.now()-callStartAt)/1000)},1000);
+    }
+  };
+  pc.onconnectionstatechange=()=>{
+    if(!pc||!callChatId)return;
+    const st=pc.connectionState;
+    if(st==='connected'){clearTimeout(disconnectTimer);stopRing()}
+    else if(st==='disconnected'){
+      clearTimeout(disconnectTimer);
+      disconnectTimer=setTimeout(()=>{if(pc&&pc.connectionState==='disconnected'){toast('انقطعت المكالمة');endCallUI()}},10000);
+    }
+    else if(st==='failed'){toast('تعذر وصل المكالمة — الشبكة منعت الاتصال المباشر');if(callChatId)wsSend({type:'call_end',chatId:callChatId});endCallUI()}
+  };
+  localStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
   localStream.getTracks().forEach(t=>pc.addTrack(t,localStream));
 }
 $('callBtn').onclick=async()=>{
   if(!currentChat||currentChat.type!=='private')return toast('المكالمات للمحادثات الخاصة فقط');
   if(callChatId)return;
-  callChatId=currentChat.id;callPeerName=currentChat.title;
-  try{await makePc();callUI('يتصل…');
+  if(!ws||ws.readyState!==1){toast('الاتصال بالسيرفر مقطوع — انتظر لحظة وحاول مرة ثانية');connectWs();return}
+  try{if('Notification' in window&&Notification.permission==='default')Notification.requestPermission()}catch{}
+  callChatId=currentChat.id;callPeerName=currentChat.title;isCaller=true;pendingIce=[];remoteSet=false;
+  try{
+    callUI('يتصل…');startRing('out');armCallTimeout();
+    await makePc();callUI('يتصل…');
     const offer=await pc.createOffer();await pc.setLocalDescription(offer);
-    wsSend({type:'call_offer',chatId:callChatId,sdp:pc.localDescription});
+    if(!wsSend({type:'call_offer',chatId:callChatId,sdp:pc.localDescription}))throw new Error('ws closed');
   }catch(e){toast('تعذر بدء المكالمة — اسمح بالمايكروفون');endCallUI()}
 };
 $('acceptBtn').onclick=async()=>{
   if(!pendingOffer)return;
-  try{await makePc();callUI('جارٍ الاتصال…');
-    await pc.setRemoteDescription(pendingOffer.sdp);
+  stopRing();if(callNotif){try{callNotif.close()}catch{}callNotif=null}
+  try{if(window.G7Native&&G7Native.stopCall)G7Native.stopCall()}catch{}
+  try{
+    await makePc();callUI('جارٍ الاتصال…');
+    await pc.setRemoteDescription(pendingOffer.sdp);remoteSet=true;await flushIce();
     const ans=await pc.createAnswer();await pc.setLocalDescription(ans);
     wsSend({type:'call_answer',chatId:callChatId,sdp:pc.localDescription});
-    pendingOffer=null;
-  }catch(e){toast('تعذر قبول المكالمة');wsSend({type:'call_end',chatId:callChatId});endCallUI()}
+    pendingOffer=null;armCallTimeout();
+  }catch(e){toast('تعذر قبول المكالمة — اسمح بالمايكروفون');wsSend({type:'call_end',chatId:callChatId});endCallUI()}
 };
 $('endBtn').onclick=()=>{if(callChatId)wsSend({type:pendingOffer?'call_reject':'call_end',chatId:callChatId});endCallUI()};
 $('muteBtn').onclick=()=>{if(!localStream)return;const t=localStream.getAudioTracks()[0];t.enabled=!t.enabled;$('muteBtn').textContent=t.enabled?'🔇':'🔊'};
 async function onCallEvent(d){
   if(d.type==='call_offer'){
     if(callChatId){wsSend({type:'call_reject',chatId:d.chatId});return}
-    callChatId=d.chatId;callPeerName=d.fromName||'مكالمة';pendingOffer=d;callUI('مكالمة واردة…');
-    try{navigator.vibrate&&navigator.vibrate([300,150,300])}catch{}
+    callChatId=d.chatId;callPeerName=d.fromName||'مكالمة';pendingOffer=d;pendingIce=[];remoteSet=false;isCaller=false;
+    callUI('📞 مكالمة واردة…',true);startRing('in');showCallNotif();armCallTimeout();
+    wsSend({type:'call_ringing',chatId:d.chatId});
+  }else if(d.type==='call_ringing'&&d.chatId===callChatId&&isCaller&&!callStartAt){
+    callUI('يرن عند الطرف الثاني… 🔔');
   }else if(d.type==='call_answer'&&pc&&d.chatId===callChatId){
-    await pc.setRemoteDescription(d.sdp);callUI('جارٍ الاتصال…');
-  }else if(d.type==='call_ice'&&pc&&d.chatId===callChatId){
-    try{await pc.addIceCandidate(d.candidate)}catch{}
+    stopRing();callUI('جارٍ الاتصال…');
+    try{await pc.setRemoteDescription(d.sdp);remoteSet=true;await flushIce()}catch{}
+  }else if(d.type==='call_ice'&&d.chatId===callChatId){
+    if(pc&&remoteSet){try{await pc.addIceCandidate(d.candidate)}catch{}}
+    else pendingIce.push(d.candidate);
+  }else if(d.type==='call_unavailable'&&d.chatId===callChatId){
+    toast('الطرف الثاني غير متصل حاليًا 📴');endCallUI();
   }else if(d.type==='call_reject'&&d.chatId===callChatId){toast('رفض المكالمة');endCallUI()}
-  else if(d.type==='call_end'&&d.chatId===callChatId){toast('انتهت المكالمة');endCallUI()}
+  else if(d.type==='call_end'&&d.chatId===callChatId){toast(callStartAt?'انتهت المكالمة':'ألغى المتصل المكالمة');endCallUI()}
 }
 
 /* ---------- websocket ---------- */
