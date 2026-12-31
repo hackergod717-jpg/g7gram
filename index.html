@@ -174,6 +174,19 @@ body.dark .view{background:#0e1621}
 #callOverlay .cbtns{display:flex;gap:26px;justify-content:center;margin-top:34px}
 #callOverlay .cbtn{width:64px;height:64px;border-radius:50%;font-size:27px;color:#fff}
 .cbtn.end{background:#e53935}.cbtn.accept{background:#0acb6b}.cbtn.mute{background:#ffffff2b}
+/* v8: reply / forward / saved / in-chat search */
+.quote{display:block;background:#00000012;border-inline-start:3px solid var(--blue);border-radius:6px;padding:4px 8px;margin:2px 0 5px;cursor:pointer;font-size:13.5px}
+.quote b{color:var(--blue);display:block;font-size:12.5px}
+.quote span{opacity:.85;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:280px}
+.fwd{display:block;color:var(--blue);font-size:12.5px;font-weight:700;margin-bottom:2px}
+.msg.flash{outline:2px solid var(--blue);transition:outline .3s}
+#replyBar{display:none;align-items:center;gap:8px;padding:8px 14px;background:var(--panel);border-top:1px solid var(--line);font-size:14px}
+#replyBar .rTxt{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-inline-start:3px solid var(--blue);padding-inline-start:8px}
+#replyBar button{background:var(--input);color:var(--text);border-radius:50%;width:32px;height:32px;min-height:32px;flex:0 0 32px}
+#searchBar{display:none;align-items:center;gap:6px;padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--line)}
+#searchBar input{flex:1;min-width:0;border:0;border-radius:99px;background:var(--input);color:var(--text);padding:9px 14px;min-height:40px}
+#searchBar button{background:var(--input);color:var(--text);border-radius:99px;padding:8px 12px;min-height:40px}
+.av.saved{background:var(--grad)}
 </style>
 </head>
 <body>
@@ -248,14 +261,17 @@ body.dark .view{background:#0e1621}
         <button class="iconbtn" id="backBtn">→</button>
         <div class="av" id="chatAv" style="width:46px;height:46px;flex-basis:46px">؟</div>
         <div class="meta"><div class="name" id="chatTitle"></div><div class="small" id="chatSub"></div></div>
+        <button class="iconbtn" id="chatSearchBtn" title="بحث داخل المحادثة">🔎</button>
         <button class="iconbtn" id="callBtn" title="اتصال صوتي">📞</button>
         <button class="btn2" id="infoBtn">معلومات</button>
       </div>
+      <div id="searchBar"><input id="chatSearchInput" placeholder="ابحث داخل المحادثة…"><span class="small" id="searchCount"></span><button type="button" id="searchPrev" title="السابق">⬆️</button><button type="button" id="searchNext" title="التالي">⬇️</button><button type="button" id="searchClose" title="إغلاق">✕</button></div>
       <div id="pinnedBar" title="الرسالة المثبتة"><span>📌</span><span class="pinTxt" id="pinnedTxt"></span></div>
       <div id="msgs"></div>
       <div class="typing" id="typing" style="display:none">يكتب الآن…</div>
       <div id="channelNote" class="small hidden" style="padding:12px 16px;background:var(--panel);border-top:1px solid var(--line)"></div>
       <div id="attachChip"><span>📎</span><span class="nm" id="attachName"></span><span class="small" id="attachSize"></span><button type="button" id="attachRemove" title="إلغاء الملف">✕</button></div>
+      <div id="replyBar"><span>↩️</span><span class="rTxt" id="replyTxt"></span><button type="button" id="replyCancel" title="إلغاء الرد">✕</button></div>
       <form class="composer" id="composer">
         <button class="attachbtn" type="button" id="attachBtn" title="إرفاق ملف">📎</button>
         <input type="file" id="fileInput" class="hidden">
@@ -330,6 +346,10 @@ body.dark .view{background:#0e1621}
   <div id="infoActions"></div>
   <div style="height:14px"></div><button class="btn" id="infoCloseBtn">إغلاق</button>
 </div></div>
+<div class="modal" id="forwardModal"><div class="sheet">
+  <h2>⤴️ إعادة توجيه إلى…</h2><div id="forwardList"></div>
+  <div style="height:14px"></div><button class="btn2" style="width:100%" id="forwardCancelBtn">إلغاء</button>
+</div></div>
 <div class="toast" id="toast"></div>
 
 <div id="callOverlay"><div>
@@ -379,8 +399,9 @@ async function api(path,opts={}){
   if(!r.ok){const map={'invalid email or password':'الإيميل أو كلمة السر غير صحيحة. إذا أول مرة، اضغط «إنشاء حساب» أولاً.','valid email required':'اكتب إيميل صحيح.','username: 3-32 chars a-z 0-9 _':'اسم المستخدم لازم يكون بالإنجليزي فقط (a-z و0-9 و_) ومن 3 إلى 32 حرف.','password at least 6 chars':'كلمة السر لازم تكون 6 أحرف أو أكثر.','email already registered':'هذا الإيميل مسجل قبل، جرّب تسجيل الدخول.','username taken':'اسم المستخدم مأخوذ، اختر غيره.','file too large (max 10MB)':'الملف كبير، الحد الأقصى 10 ميغابايت.','file not found':'الملف غير موجود على الخادم.'};throw new Error(map[d.error]||d.error||('HTTP '+r.status))}
   return d;
 }
-const typeLabel=c=>c.type==='group'?'مجموعة 👥':c.type==='channel'?'قناة 📣':c.isBot?'بوت 🤖':'خاصة';
-const avatarCls=c=>c.type==='group'?'av group':c.type==='channel'?'av channel':'av';
+const typeLabel=c=>c.type==='saved'?'محفوظة 🔖':c.type==='group'?'مجموعة 👥':c.type==='channel'?'قناة 📣':c.isBot?'بوت 🤖':'خاصة';
+const avatarCls=c=>c.type==='saved'?'av saved':c.type==='group'?'av group':c.type==='channel'?'av channel':'av';
+const avatarFor=c=>c.type==='saved'?'🔖':avatarTxt(c.title);
 const avatarTxt=t=>esc((t||'؟').trim().charAt(0)||'؟');
 
 /* ---------- theme / shell ---------- */
@@ -441,8 +462,8 @@ function chatRowHtml(c){
   const lastTxt=c.lastMessage?(c.lastMessage.text||(c.lastMessage.attachment?'📎 '+c.lastMessage.attachment.name:'')):'';
   const last=c.lastMessage?((c.type==='group'||c.type==='channel')&&c.lastMessage.fromName?c.lastMessage.fromName+': '+lastTxt:lastTxt):'لا رسائل بعد';
   return `<button class="chatrow ${currentChat&&currentChat.id===c.id?'sel':''}" onclick="openChat(${c.id})">
-   <div class="${avatarCls(c)}">${avatarTxt(c.title)}</div>
-   <div class="meta"><div class="name">${esc(c.title)} ${c.type!=='private'&&c.type!=='bot'?`<span class="tag">${typeLabel(c)}</span>`:''} ${c.isBot?'<span class="probadge">BOT</span>':''}</div>
+   <div class="${avatarCls(c)}">${avatarFor(c)}</div>
+   <div class="meta"><div class="name">${esc(c.title)} ${c.type!=='private'&&c.type!=='bot'&&c.type!=='saved'?`<span class="tag">${typeLabel(c)}</span>`:''} ${c.isBot?'<span class="probadge">BOT</span>':''}</div>
    <div class="last">${esc(last)}</div></div>
    <div><div class="time">${fmtTime(c.lastMessageAt)}</div>${c.unread?`<div class="badge">${c.unread}</div>`:''}</div></button>`;
 }
@@ -451,9 +472,10 @@ async function renderChats(){
   $('modeLabel').textContent='متصل 🟢';
   const q=$('search').value.trim().toLowerCase();
   try{
+    try{await api('/api/saved')}catch(e){}
     const d=await api('/api/chats');onlineChats=d.chats;
     $('connBar').style.display='none';
-    const mine=onlineChats.filter(c=>!q||c.title.toLowerCase().includes(q)||(c.username||'').includes(q));
+    const mine=onlineChats.filter(c=>!q||c.title.toLowerCase().includes(q)||(c.username||'').includes(q)).sort((a,b)=>(b.type==='saved')-(a.type==='saved'));
     $('chatList').innerHTML=mine.length?mine.map(chatRowHtml).join('')
       :`<div class="empty"><span class="big">💬</span>لا توجد محادثات بعد.<br>ابدأ من «الناس والبوتات» تحت، أو أنشئ مجموعة أو قناة من الأزرار فوق.</div>`;
     const u=await api('/api/users?q='+encodeURIComponent(q));
@@ -532,12 +554,24 @@ function reactionsHtml(m){
 function msgHtml(m){
   const mine=m.fromId===me().id;
   const showSender=!mine&&currentChat&&(currentChat.type==='group'||currentChat.type==='channel');
-  const acts=m.id?`<span class="acts">${REACTS.map(e=>`<button data-act="react" data-mid="${m.id}" data-emoji="${e}" title="تفاعل">${e}</button>`).join('')}<button data-act="pin" data-mid="${m.id}" title="تثبيت/إلغاء التثبيت">📌</button>${mine?`<button data-act="edit" data-mid="${m.id}" title="تعديل">✏️</button><button data-act="del" data-mid="${m.id}" title="حذف">🗑️</button>`:''}</span>`:'';
-  return `<div class="msg ${mine?'mine':''}" data-mid="${m.id||''}">${showSender?`<span class="sender">${esc(m.fromName||'')}</span>`:''}${attachmentHtml(m.attachment)}<span class="mtext">${esc(m.text||'')}</span>${reactionsHtml(m)}<span class="t">${fmtTime(m.createdAt)}${m.editedAt?' · معدّلة':''} ${mine?'✓✓':''}</span>${acts}</div>`;
+  const real=typeof m.id==='number';
+  const acts=real?`<span class="acts">${REACTS.map(e=>`<button data-act="react" data-mid="${m.id}" data-emoji="${e}" title="تفاعل">${e}</button>`).join('')}<button data-act="reply" data-mid="${m.id}" title="رد">↩️</button><button data-act="forward" data-mid="${m.id}" title="إعادة توجيه">⤴️</button><button data-act="pin" data-mid="${m.id}" title="تثبيت/إلغاء التثبيت">📌</button>${mine?`<button data-act="edit" data-mid="${m.id}" title="تعديل">✏️</button><button data-act="del" data-mid="${m.id}" title="حذف">🗑️</button>`:''}</span>`:'';
+  const fwd=m.forwardedFrom?`<span class="fwd">محوّلة من ${esc(m.forwardedFrom.fromName||'مستخدم')}</span>`:'';
+  const quote=m.replyTo?`<span class="quote" data-quote="${m.replyTo.id}" title="الرسالة الأصلية"><b>${esc(m.replyTo.fromName||'')}</b><span>${esc(m.replyTo.text||'')}</span></span>`:'';
+  return `<div class="msg ${mine?'mine':''}" data-mid="${m.id||''}">${showSender?`<span class="sender">${esc(m.fromName||'')}</span>`:''}${fwd}${quote}${attachmentHtml(m.attachment)}<span class="mtext">${esc(m.text||'')}</span>${reactionsHtml(m)}<span class="t">${fmtTime(m.createdAt)}${m.editedAt?' · معدّلة':''} ${mine?'✓✓':''}</span>${acts}</div>`;
 }
 function replaceMsg(m){const el=document.querySelector(`#msgs .msg[data-mid="${m.id}"]`);if(el)el.outerHTML=msgHtml(m)}
 let editingMsgId=null;
+let replyingTo=null,forwardMsgId=null;
+function jumpToMsg(id){const el=document.querySelector(`#msgs .msg[data-mid="${id}"]`);
+  if(!el){toast('الرسالة الأصلية غير موجودة هنا');return}
+  el.scrollIntoView({behavior:'smooth',block:'center'});el.classList.add('flash');
+  setTimeout(()=>el.classList.remove('flash'),1600)}
+function clearReply(){replyingTo=null;$('replyBar').style.display='none'}
+$('replyCancel').onclick=clearReply;
+$('forwardCancelBtn').onclick=()=>$('forwardModal').classList.remove('open');
 $('msgs').addEventListener('click',async e=>{
+  const q=e.target.closest('[data-quote]');if(q){jumpToMsg(q.dataset.quote);return}
   const btn=e.target.closest('button[data-act]');if(!btn||!currentChat)return;
   const mid=Number(btn.dataset.mid),chatId=currentChat.id;
   try{
@@ -553,6 +587,22 @@ $('msgs').addEventListener('click',async e=>{
       await api(`/api/chats/${chatId}/messages/${mid}`,{method:'DELETE'});
       const el=document.querySelector(`#msgs .msg[data-mid="${mid}"]`);if(el)el.remove();
       toast('انحذفت الرسالة 🗑️');renderChats();
+    }else if(btn.dataset.act==='reply'){
+      const el=document.querySelector(`#msgs .msg[data-mid="${mid}"]`);
+      const txt=el?(el.querySelector('.mtext')?.textContent||'📎 ملف'):'';
+      const sender=el?.querySelector('.sender')?.textContent||'';
+      replyingTo={id:mid,fromName:sender||'رسالة',text:txt};
+      $('replyTxt').textContent='رد على: '+txt;$('replyBar').style.display='flex';$('msgInput').focus();
+    }else if(btn.dataset.act==='forward'){
+      forwardMsgId=mid;
+      try{await api('/api/saved')}catch(err){}
+      const d=await api('/api/chats');onlineChats=d.chats;
+      const list=[...onlineChats].sort((a,b)=>(b.type==='saved')-(a.type==='saved'));
+      $('forwardList').innerHTML=list.length?list.map(c=>`<button class="chatrow" data-fwdchat="${c.id}">
+        <div class="${avatarCls(c)}">${avatarFor(c)}</div>
+        <div class="meta"><div class="name">${esc(c.title)}</div><div class="last">${typeLabel(c)}</div></div></button>`).join('')
+        :'<p class="small">لا محادثات بعد.</p>';
+      $('forwardModal').classList.add('open');
     }else if(btn.dataset.act==='edit'){
       const el=document.querySelector(`#msgs .msg[data-mid="${mid}"] .mtext`);
       editingMsgId=mid;$('msgInput').value=el?el.textContent:'';
@@ -560,12 +610,20 @@ $('msgs').addEventListener('click',async e=>{
     }
   }catch(err){toast(err.message)}
 });
+$('forwardList').addEventListener('click',async e=>{
+  const btn=e.target.closest('[data-fwdchat]');if(!btn||!currentChat||!forwardMsgId)return;
+  const toChatId=Number(btn.dataset.fwdchat);
+  try{await api(`/api/chats/${currentChat.id}/messages/${forwardMsgId}/forward`,{method:'POST',body:JSON.stringify({toChatId})});
+    $('forwardModal').classList.remove('open');toast('تمت إعادة التوجيه ⤴️');renderChats();
+    if(toChatId===currentChat.id)openChat(toChatId);
+  }catch(err){toast(err.message)}
+});
 function scrollMsgs(){$('msgs').scrollTop=$('msgs').scrollHeight}
 function paintChatHead(){
   const c=currentChat;if(!c)return;
-  $('chatTitle').textContent=c.title;$('callBtn').style.display=c.type==='private'?'':'none';$('chatAv').textContent=(c.title||'؟').trim().charAt(0);
+  $('chatTitle').textContent=c.title;$('callBtn').style.display=c.type==='private'?'':'none';$('chatAv').textContent=c.type==='saved'?'🔖':(c.title||'؟').trim().charAt(0);
   $('chatAv').className=avatarCls(c);$('chatAv').style.width='46px';$('chatAv').style.height='46px';$('chatAv').style.flexBasis='46px';
-  $('chatSub').textContent=(c.type==='group'||c.type==='channel')
+  $('chatSub').textContent=c.type==='saved'?'محادثتك الخاصة · احفظ رسائلك وملفاتك هنا':(c.type==='group'||c.type==='channel')
     ?`${typeLabel(c)} · ${c.memberCount} ${c.type==='channel'?'مشترك':'عضو'} · Chat ID: ${c.chatId}`
     :('@'+(c.username||'')+' · Chat ID: '+(c.otherChatId??c.chatId));
   const pm=c.pinnedMessage,bar=$('pinnedBar');
@@ -582,6 +640,7 @@ async function openChat(id){
   document.querySelectorAll('#mainPane .view').forEach(x=>x.classList.remove('active'));
   $('placeholder').style.display='none';$('chatView').classList.add('active');openPane();
   currentChat=onlineChats.find(c=>c.id===id)||onlineChannels.find(c=>c.id===id)||{id,title:'محادثة',type:'private'};
+  clearReply();closeChatSearch();
   paintChatHead();$('msgs').innerHTML='<p class="small" style="text-align:center">جارٍ التحميل…</p>';
   try{const d=await api('/api/chats/'+id+'/messages');currentChat=d.chat;paintChatHead();
     $('msgs').innerHTML=d.messages.length?d.messages.map(msgHtml).join('')
@@ -618,8 +677,9 @@ $('composer').onsubmit=async e=>{e.preventDefault();
   const empty=$('msgs .empty');if(empty)empty.remove();
   if(!file){
     const tmpId='tmp'+Date.now();
-    $('msgs').insertAdjacentHTML('beforeend',msgHtml({id:tmpId,text,fromId:me().id,createdAt:Date.now()}));scrollMsgs();
-    try{const d=await api('/api/chats/'+chatId+'/messages',{method:'POST',body:JSON.stringify({text})});
+    const rt=replyingTo;clearReply();
+    $('msgs').insertAdjacentHTML('beforeend',msgHtml({id:tmpId,text,fromId:me().id,createdAt:Date.now(),replyTo:rt}));scrollMsgs();
+    try{const d=await api('/api/chats/'+chatId+'/messages',{method:'POST',body:JSON.stringify({text,replyToId:rt?rt.id:undefined})});
       const el=document.querySelector(`#msgs .msg[data-mid="${tmpId}"]`);if(el)el.outerHTML=msgHtml(d.message);
       renderChats();}
     catch(err){toast(err.message)}
@@ -631,12 +691,39 @@ $('composer').onsubmit=async e=>{e.preventDefault();
   try{
     const dataBase64=await fileToBase64(file);
     const up=await api('/api/upload',{method:'POST',body:JSON.stringify({name:file.name,mime:file.type||'application/octet-stream',dataBase64})});
-    const d=await api('/api/chats/'+chatId+'/messages',{method:'POST',body:JSON.stringify({text,attachment:{fileId:up.file.id}})});
+    const rt2=replyingTo;clearReply();
+    const d=await api('/api/chats/'+chatId+'/messages',{method:'POST',body:JSON.stringify({text,attachment:{fileId:up.file.id},replyToId:rt2?rt2.id:undefined})});
     if(currentChat&&currentChat.id===chatId){$('msgs').insertAdjacentHTML('beforeend',msgHtml(d.message));scrollMsgs();}
     renderChats();
   }catch(err){toast('فشل إرسال الملف: '+err.message)}
   finally{$('sendBtn').disabled=false;$('sendBtn').textContent='➤';$('attachBtn').disabled=false}};
 $('msgInput').addEventListener('input',()=>{if(ws&&ws.readyState===1&&currentChat)ws.send(JSON.stringify({type:'typing',chatId:currentChat.id}))});
+
+/* ---------- v8: in-chat search ---------- */
+let searchResults=[],searchIdx=-1;
+function closeChatSearch(){$('searchBar').style.display='none';searchResults=[];searchIdx=-1;$('searchCount').textContent=''}
+$('chatSearchBtn').onclick=()=>{const bar=$('searchBar');
+  if(bar.style.display==='flex'){closeChatSearch()}else{bar.style.display='flex';$('chatSearchInput').focus()}};
+$('searchClose').onclick=closeChatSearch;
+async function runChatSearch(){
+  if(!currentChat)return;
+  const q=$('chatSearchInput').value.trim();
+  if(!q){searchResults=[];searchIdx=-1;$('searchCount').textContent='';return}
+  try{const d=await api('/api/chats/'+currentChat.id+'/messages/search?q='+encodeURIComponent(q));
+    searchResults=d.results;searchIdx=searchResults.length?0:-1;
+    $('searchCount').textContent=searchResults.length?('1/'+searchResults.length):'لا نتائج';
+    if(searchResults.length)jumpToMsg(searchResults[0].id);
+  }catch(e){toast(e.message)}
+}
+let searchDeb=null;
+$('chatSearchInput').addEventListener('input',()=>{clearTimeout(searchDeb);searchDeb=setTimeout(runChatSearch,350)});
+$('chatSearchInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();runChatSearch()}});
+function stepSearch(dir){if(!searchResults.length)return;
+  searchIdx=(searchIdx+dir+searchResults.length)%searchResults.length;
+  $('searchCount').textContent=(searchIdx+1)+'/'+searchResults.length;
+  jumpToMsg(searchResults[searchIdx].id)}
+$('searchNext').onclick=()=>stepSearch(1);
+$('searchPrev').onclick=()=>stepSearch(-1);
 
 /* ---------- chat info: members, add, rename, leave ---------- */
 $('infoCloseBtn').onclick=()=>$('infoModal').classList.remove('open');
@@ -697,7 +784,8 @@ $('micBtn').onclick=async()=>{
       try{
         const dataBase64=await fileToBase64(file);
         const up=await api('/api/upload',{method:'POST',body:JSON.stringify({name:file.name,mime,dataBase64})});
-        const d=await api('/api/chats/'+chatId+'/messages',{method:'POST',body:JSON.stringify({text:'',attachment:{fileId:up.file.id}})});
+        const rt3=replyingTo;clearReply();
+        const d=await api('/api/chats/'+chatId+'/messages',{method:'POST',body:JSON.stringify({text:'',attachment:{fileId:up.file.id},replyToId:rt3?rt3.id:undefined})});
         if(currentChat&&currentChat.id===chatId){$('msgs').insertAdjacentHTML('beforeend',msgHtml(d.message));scrollMsgs();}
         renderChats();
       }catch(err){toast('فشل إرسال البصمة: '+err.message)}

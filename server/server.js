@@ -5,7 +5,9 @@
    v4: file bytes live inside the saved state (Postgres JSONB), so uploaded
    files survive redeploys/restarts instead of dying with the temp disk.
    v5: emoji reactions on messages; edit/delete your own messages.
-   v6: pinned message per chat (banner, real-time, clears on delete). */
+   v6: pinned message per chat (banner, real-time, clears on delete).
+   v7: Telegram-style UI, voice messages, WebRTC voice calls.
+   v8: reply with quote, forward, Saved Messages, in-chat search. */
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -72,6 +74,11 @@ function getOrCreateChat(aId, bId, type = 'private') {
   if (!chat) { chat = { id: ++db.seq.chat, type, members: [aId, bId], createdAt: now(), lastMessageAt: now() }; db.chats.push(chat); save(); }
   return chat;
 }
+function getOrCreateSaved(userId) {
+  let chat = db.chats.find(c => c.type === 'saved' && c.members.length === 1 && c.members[0] === userId);
+  if (!chat) { chat = { id: ++db.seq.chat, type: 'saved', members: [userId], createdAt: now(), lastMessageAt: now() }; db.chats.push(chat); save(); }
+  return chat;
+}
 const personById = id => db.users.find(u => u.id === id) || db.bots.find(b => b.id === id);
 const personName = id => { const p = personById(id); return p ? (p.displayName || p.name) : 'مستخدم'; };
 // Group/channel public Chat ID (negative, Telegram-style numbering but our own system)
@@ -101,9 +108,12 @@ function storeFile(ownerId, name, mime, dataBase64) {
 }
 const fileMeta = f => ({ id: f.id, fileId: f.id, name: f.name, size: f.size, mime: f.mime, url: '/api/files/' + f.id });
 const attachmentOf = f => ({ fileId: f.id, name: f.name, size: f.size, mime: f.mime });
-function addMessage(chat, fromId, text, attachment = null) {
+function addMessage(chat, fromId, text, attachment = null, opts = {}) {
   const msg = { id: ++db.seq.msg, chatId: chat.id, fromId, text: String(text || '').slice(0, 4000),
-    ...(attachment ? { attachment } : {}), reactions: [], createdAt: now(), readBy: [fromId] };
+    ...(attachment ? { attachment } : {}),
+    ...(opts.replyTo ? { replyTo: opts.replyTo } : {}),
+    ...(opts.forwardedFrom ? { forwardedFrom: opts.forwardedFrom } : {}),
+    reactions: [], createdAt: now(), readBy: [fromId] };
   db.messages.push(msg); chat.lastMessageAt = msg.createdAt; save();
   const view = msgView(msg);
   chat.members.forEach(mid => { if (mid !== fromId) pushTo(mid, { type: 'message', chatId: chat.id, message: view }); });
@@ -112,7 +122,8 @@ function addMessage(chat, fromId, text, attachment = null) {
 function memberView(id) { const p = personById(id); return p ? { id: p.id, chatId: p.chatId, username: p.username, displayName: p.displayName || p.name, isBot: !!p.isBot, pro: !!p.pro } : { id, chatId: id, username: '', displayName: 'مستخدم', isBot: false, pro: false }; }
 function chatView(chat, meId) {
   const isGroupLike = chat.type === 'group' || chat.type === 'channel';
-  const otherId = isGroupLike ? null : chat.members.find(m => m !== meId);
+  const isSaved = chat.type === 'saved';
+  const otherId = (isGroupLike || isSaved) ? null : chat.members.find(m => m !== meId);
   const other = otherId ? personById(otherId) : null;
   const msgs = db.messages.filter(m => m.chatId === chat.id);
   const last = msgs[msgs.length - 1] || null;
@@ -121,7 +132,7 @@ function chatView(chat, meId) {
     ownerId: chat.ownerId || null, admins: chat.admins || [], isOwner: chat.ownerId === meId,
     isAdmin: chat.ownerId === meId || (chat.admins || []).includes(meId), isMember: chat.members.includes(meId),
     description: chat.description || '',
-    title: isGroupLike ? (chat.title || 'مجموعة') : (other ? (other.displayName || other.name) : 'محادثة'),
+    title: isSaved ? 'الرسائل المحفوظة' : isGroupLike ? (chat.title || 'مجموعة') : (other ? (other.displayName || other.name) : 'محادثة'),
     username: isGroupLike ? (chat.username || '') : (other ? other.username : ''),
     otherId, otherChatId: other ? other.chatId : (isGroupLike ? groupChatId(chat) : null),
     isBot: !!(other && other.isBot), canPost: chat.type !== 'channel' || chat.ownerId === meId || (chat.admins || []).includes(meId),
@@ -141,7 +152,7 @@ const server = http.createServer(async (req, res) => {
   const p = url.pathname;
   if (req.method === 'OPTIONS') return send(res, 200, { ok: true });
   try {
-    if (p === '/health') return send(res, 200, { ok: true, app: 'G7gram', version: 7, filesPersistent: true, users: db.users.length, files: db.files.length,
+    if (p === '/health') return send(res, 200, { ok: true, app: 'G7gram', version: 8, filesPersistent: true, users: db.users.length, files: db.files.length,
       groups: db.chats.filter(c => c.type === 'group').length, channels: db.chats.filter(c => c.type === 'channel').length, time: now() });
 
     // ---- Bot API (our own system): /bot<token>/getMe | sendMessage | getUpdates
@@ -267,6 +278,9 @@ const server = http.createServer(async (req, res) => {
         const chats = db.chats.filter(c => c.members.includes(me.id)).map(c => chatView(c, me.id)).sort((a, b) => String(b.lastMessageAt).localeCompare(String(a.lastMessageAt)));
         return send(res, 200, { ok: true, chats });
       }
+      if (p === '/api/saved' && req.method === 'GET') {
+        return send(res, 200, { ok: true, chat: chatView(getOrCreateSaved(me.id), me.id) });
+      }
       if (p === '/api/chats' && req.method === 'POST') {
         const b = await readBody(req); const otherId = Number(b.userId);
         const other = db.users.find(u => u.id === otherId) || db.bots.find(x => x.id === otherId);
@@ -365,7 +379,14 @@ const server = http.createServer(async (req, res) => {
             attachment = attachmentOf(f);
           }
           if (!String(b.text || '').trim() && !attachment) return send(res, 400, { ok: false, error: 'text or attachment required' });
-          const msg = addMessage(chat, me.id, b.text || '', attachment);
+          let replyTo = null;
+          if (b.replyToId) {
+            const orig = db.messages.find(m => m.id === Number(b.replyToId) && m.chatId === chat.id);
+            if (!orig) return send(res, 404, { ok: false, error: 'reply target not found' });
+            replyTo = { id: orig.id, fromId: orig.fromId, fromName: personName(orig.fromId),
+              text: (orig.text || (orig.attachment ? '📎 ' + orig.attachment.name : '')).slice(0, 200) };
+          }
+          const msg = addMessage(chat, me.id, b.text || '', attachment, { replyTo });
           // Built-in bot commands in a private bot chat. Other text is left
           // for the owner's own program (e.g. Python via getUpdates) to handle.
           const bot = chat.type === 'bot' ? db.bots.find(x => chat.members.includes(x.id)) : null;
@@ -381,8 +402,20 @@ const server = http.createServer(async (req, res) => {
           return send(res, 201, { ok: true, message: msg });
         }
       }
+      // ---- v8: in-chat search ----
+      const searchOp = /^\/api\/chats\/(\d+)\/messages\/search$/.exec(p);
+      if (searchOp && req.method === 'GET') {
+        const chat = db.chats.find(c => c.id === Number(searchOp[1]));
+        if (!chat || (!chat.members.includes(me.id) && chat.type !== 'channel'))
+          return send(res, 404, { ok: false, error: 'chat not found' });
+        const q = (url.searchParams.get('q') || '').trim().toLowerCase();
+        const results = q ? db.messages.filter(m => m.chatId === chat.id &&
+          (String(m.text || '').toLowerCase().includes(q) ||
+           String(m.attachment && m.attachment.name || '').toLowerCase().includes(q))).map(msgView) : [];
+        return send(res, 200, { ok: true, q, results });
+      }
       // ---- v5: reactions + edit/delete own messages ----
-      const msgOp = /^\/api\/chats\/(\d+)\/messages\/(\d+)(?:\/(react|pin))?$/.exec(p);
+      const msgOp = /^\/api\/chats\/(\d+)\/messages\/(\d+)(?:\/(react|pin|forward))?$/.exec(p);
       if (msgOp) {
         const chat = db.chats.find(c => c.id === Number(msgOp[1]));
         const msg = db.messages.find(m => m.id === Number(msgOp[2]) && m.chatId === Number(msgOp[1]));
@@ -398,6 +431,17 @@ const server = http.createServer(async (req, res) => {
           const pinned = chat.pinnedMessageId ? msgView(msg) : null;
           chat.members.forEach(mid => { if (mid !== me.id) pushTo(mid, { type: 'pinned', chatId: chat.id, pinnedMessage: pinned }); });
           return send(res, 200, { ok: true, pinnedMessage: pinned });
+        }
+        if (msgOp[3] === 'forward' && req.method === 'POST') {
+          if (!chat.members.includes(me.id) && chat.type !== 'channel') return send(res, 403, { ok: false, error: 'not a member' });
+          const b = await readBody(req);
+          const target = db.chats.find(c => c.id === Number(b.toChatId));
+          if (!target || !target.members.includes(me.id)) return send(res, 404, { ok: false, error: 'target chat not found' });
+          if (target.type === 'channel' && target.ownerId !== me.id && !(target.admins || []).includes(me.id))
+            return send(res, 403, { ok: false, error: 'only the channel owner/admins can post' });
+          const forwardedFrom = msg.forwardedFrom || { fromId: msg.fromId, fromName: personName(msg.fromId) };
+          const copy = addMessage(target, me.id, msg.text || '', msg.attachment || null, { forwardedFrom });
+          return send(res, 201, { ok: true, message: copy, chat: chatView(target, me.id) });
         }
         if (msgOp[3] === 'react' && req.method === 'POST') {
           if (!chat.members.includes(me.id)) return send(res, 403, { ok: false, error: 'join/subscribe first' });
