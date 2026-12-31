@@ -361,7 +361,7 @@ body.dark .view{background:#0e1621}
     <button class="cbtn accept hidden" id="acceptBtn" title="قبول">📞</button>
     <button class="cbtn end" id="endBtn" title="إنهاء">📞</button>
   </div>
-  <audio id="remoteAudio" autoplay></audio>
+  <audio id="remoteAudio" autoplay playsinline></audio>
 </div></div>
 <script>
 'use strict';
@@ -796,9 +796,10 @@ $('micBtn').onclick=async()=>{
   }catch(e){toast('تعذر الوصول للمايك — اسمح للمتصفح باستخدام الميكروفون')}
 };
 
-/* ---------- voice calls (WebRTC 1:1, STUN only) v9: ringtone + notification + ICE queue ---------- */
+/* ---------- voice calls (WebRTC 1:1, STUN only) v10: stable remote audio + no-DTX + watchdog + ICE restart ---------- */
 let pc=null,localStream=null,callChatId=null,callPeerName='',pendingOffer=null,pendingIce=[],remoteSet=false,isCaller=false;
 let callTimerInt=null,callStartAt=0,callTimeout=null,disconnectTimer=null,ringCtx=null,ringInt=null,callNotif=null;
+let remoteStream=null,audioWatchInt=null,renegotiating=false,iceRestartTried=false;
 const wsSend=o=>{if(ws&&ws.readyState===1){ws.send(JSON.stringify(o));return true}return false};
 function callUI(state,showAccept){
   $('callOverlay').classList.add('open');
@@ -819,7 +820,7 @@ function ringTone(freqs,dur,vol){
 }
 function startRing(kind){
   stopRing();
-  try{ringCtx=new (window.AudioContext||window.webkitAudioContext)();if(ringCtx.resume)ringCtx.resume()}catch{ringCtx=null}
+  try{if(!ringCtx)ringCtx=new (window.AudioContext||window.webkitAudioContext)();if(ringCtx.resume)ringCtx.resume()}catch{ringCtx=null}
   if(kind==='in'){
     const burst=()=>{ringTone([880],0.35,0.16);setTimeout(()=>ringTone([1174],0.35,0.16),380);
       setTimeout(()=>ringTone([880],0.35,0.16),760);setTimeout(()=>ringTone([1174],0.5,0.16),1140);
@@ -832,7 +833,7 @@ function startRing(kind){
 }
 function stopRing(){
   if(ringInt){clearInterval(ringInt);ringInt=null}
-  if(ringCtx){try{ringCtx.close()}catch{}ringCtx=null}
+  if(ringCtx){try{ringCtx.suspend()}catch{}}
   try{navigator.vibrate&&navigator.vibrate(0)}catch{}
 }
 function showCallNotif(){
@@ -844,14 +845,55 @@ function showCallNotif(){
     }
   }catch{}
 }
+function noDtx(desc){ /* Opus DTX/VAD in WebView can mute speech after the first second — disable it */
+  if(!desc||!desc.sdp)return desc;
+  const sdp=desc.sdp.replace(/usedtx=1/g,'usedtx=0').replace(/(a=fmtp:\d+ [^\r\n]*opus[^\r\n]*)/gi,'$1');
+  return {type:desc.type,sdp};
+}
+function playRemote(){
+  const a=$('remoteAudio');if(!a)return;
+  a.muted=false;a.volume=1;
+  if(remoteStream&&a.srcObject!==remoteStream)a.srcObject=remoteStream;
+  const pr=a.play&&a.play();if(pr&&pr.catch)pr.catch(()=>{});
+}
+function startAudioWatch(){
+  clearInterval(audioWatchInt);
+  audioWatchInt=setInterval(async()=>{
+    if(!callChatId)return;
+    /* remote playback paused by the OS/WebView -> resume it, never recreate the element */
+    if(remoteStream&&remoteStream.getAudioTracks().some(t=>t.readyState==='live'))playRemote();
+    /* local mic track died -> reacquire and swap it in without renegotiating the call away */
+    if(pc&&localStream&&localStream.getAudioTracks().every(t=>t.readyState!=='live')){
+      try{
+        const ns=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+        const nt=ns.getAudioTracks()[0];
+        const sender=pc.getSenders().find(sd=>sd.track&&sd.track.kind==='audio');
+        if(sender&&nt)await sender.replaceTrack(nt);
+        localStream=ns;
+      }catch{}
+    }
+  },1000);
+}
+async function iceRestart(){
+  if(!pc||!isCaller||renegotiating||!callChatId)return;
+  renegotiating=true;
+  try{
+    if(pc.restartIce)pc.restartIce();
+    const offer=await pc.createOffer({iceRestart:true});
+    await pc.setLocalDescription(offer);
+    wsSend({type:'call_renegotiate',chatId:callChatId,sdp:noDtx(pc.localDescription)});
+  }catch{}finally{renegotiating=false}
+}
 function endCallUI(){
   clearInterval(callTimerInt);clearTimeout(callTimeout);clearTimeout(disconnectTimer);
   stopRing();if(callNotif){try{callNotif.close()}catch{}callNotif=null}
   try{if(window.G7Native&&G7Native.stopCall)G7Native.stopCall()}catch{}
   $('callOverlay').classList.remove('open');
+  clearInterval(audioWatchInt);audioWatchInt=null;
   if(localStream)localStream.getTracks().forEach(t=>t.stop());
+  if(remoteStream)remoteStream.getTracks().forEach(t=>t.stop());
   if(pc)pc.close();
-  pc=null;localStream=null;callChatId=null;pendingOffer=null;pendingIce=[];remoteSet=false;isCaller=false;callStartAt=0;
+  pc=null;localStream=null;remoteStream=null;callChatId=null;pendingOffer=null;pendingIce=[];remoteSet=false;isCaller=false;callStartAt=0;iceRestartTried=false;
   $('remoteAudio').srcObject=null;$('muteBtn').textContent='🔇';
 }
 function armCallTimeout(){
@@ -871,8 +913,15 @@ async function makePc(){
   pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'},{urls:'stun:stun2.l.google.com:19302'}]});
   pc.onicecandidate=e=>{if(e.candidate)wsSend({type:'call_ice',chatId:callChatId,candidate:e.candidate})};
   pc.ontrack=e=>{
-    $('remoteAudio').srcObject=e.streams[0];
-    const p=$('remoteAudio').play&&$('remoteAudio').play();if(p&&p.catch)p.catch(()=>{});
+    if(!remoteStream)remoteStream=new MediaStream();
+    const tracks=(e.streams&&e.streams[0])?e.streams[0].getTracks():[e.track];
+    tracks.forEach(t=>{
+      if(!remoteStream.getTracks().includes(t))remoteStream.addTrack(t);
+      t.onunmute=()=>playRemote();
+      t.onended=()=>{try{remoteStream.removeTrack(t)}catch{}};
+    });
+    playRemote();startAudioWatch();
+    try{if(window.G7Native&&G7Native.callStarted)G7Native.callStarted()}catch{}
     if(!callStartAt){
       stopRing();clearTimeout(callTimeout);callStartAt=Date.now();callUI('متصل 0:00');
       clearInterval(callTimerInt);
@@ -887,9 +936,24 @@ async function makePc(){
       clearTimeout(disconnectTimer);
       disconnectTimer=setTimeout(()=>{if(pc&&pc.connectionState==='disconnected'){toast('انقطعت المكالمة');endCallUI()}},10000);
     }
-    else if(st==='failed'){toast('تعذر وصل المكالمة — الشبكة منعت الاتصال المباشر');if(callChatId)wsSend({type:'call_end',chatId:callChatId});endCallUI()}
+    else if(st==='failed'){
+      if(isCaller&&!iceRestartTried){iceRestartTried=true;iceRestart();
+        clearTimeout(disconnectTimer);
+        disconnectTimer=setTimeout(()=>{if(pc&&pc.connectionState==='failed'){toast('تعذر وصل المكالمة — الشبكة منعت الاتصال المباشر');if(callChatId)wsSend({type:'call_end',chatId:callChatId});endCallUI()}},15000);
+      }else if(!isCaller){/* caller restarts ICE; wait for renegotiation */}
+      else{toast('تعذر وصل المكالمة — الشبكة منعت الاتصال المباشر');if(callChatId)wsSend({type:'call_end',chatId:callChatId});endCallUI()}
+    }
   };
-  localStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
+  pc.oniceconnectionstatechange=()=>{
+    if(!pc||!callChatId)return;
+    const st=pc.iceConnectionState;
+    if(st==='connected'||st==='completed'){clearTimeout(disconnectTimer);iceRestartTried=false;playRemote()}
+    else if(st==='disconnected'&&isCaller&&callStartAt){
+      clearTimeout(disconnectTimer);
+      disconnectTimer=setTimeout(()=>{if(pc&&pc.iceConnectionState==='disconnected'&&!iceRestartTried){iceRestartTried=true;iceRestart()}},5000);
+    }
+  };
+  localStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1}});
   localStream.getTracks().forEach(t=>pc.addTrack(t,localStream));
 }
 $('callBtn').onclick=async()=>{
@@ -902,7 +966,8 @@ $('callBtn').onclick=async()=>{
     callUI('يتصل…');startRing('out');armCallTimeout();
     await makePc();callUI('يتصل…');
     const offer=await pc.createOffer();await pc.setLocalDescription(offer);
-    if(!wsSend({type:'call_offer',chatId:callChatId,sdp:pc.localDescription}))throw new Error('ws closed');
+    try{if(window.G7Native&&G7Native.callStarted)G7Native.callStarted()}catch{}
+    if(!wsSend({type:'call_offer',chatId:callChatId,sdp:noDtx(pc.localDescription)}))throw new Error('ws closed');
   }catch(e){toast('تعذر بدء المكالمة — اسمح بالمايكروفون');endCallUI()}
 };
 $('acceptBtn').onclick=async()=>{
@@ -913,7 +978,8 @@ $('acceptBtn').onclick=async()=>{
     await makePc();callUI('جارٍ الاتصال…');
     await pc.setRemoteDescription(pendingOffer.sdp);remoteSet=true;await flushIce();
     const ans=await pc.createAnswer();await pc.setLocalDescription(ans);
-    wsSend({type:'call_answer',chatId:callChatId,sdp:pc.localDescription});
+    try{if(window.G7Native&&G7Native.callStarted)G7Native.callStarted()}catch{}
+    wsSend({type:'call_answer',chatId:callChatId,sdp:noDtx(pc.localDescription)});
     pendingOffer=null;armCallTimeout();
   }catch(e){toast('تعذر قبول المكالمة — اسمح بالمايكروفون');wsSend({type:'call_end',chatId:callChatId});endCallUI()}
 };
@@ -930,6 +996,13 @@ async function onCallEvent(d){
   }else if(d.type==='call_answer'&&pc&&d.chatId===callChatId){
     stopRing();callUI('جارٍ الاتصال…');
     try{await pc.setRemoteDescription(d.sdp);remoteSet=true;await flushIce()}catch{}
+  }else if(d.type==='call_renegotiate'&&pc&&d.chatId===callChatId&&!isCaller){
+    try{await pc.setRemoteDescription(d.sdp);remoteSet=true;await flushIce();
+      const ans=await pc.createAnswer();await pc.setLocalDescription(ans);
+      wsSend({type:'call_reanswer',chatId:callChatId,sdp:noDtx(pc.localDescription)});playRemote();
+    }catch{}
+  }else if(d.type==='call_reanswer'&&pc&&d.chatId===callChatId&&isCaller){
+    try{await pc.setRemoteDescription(d.sdp);remoteSet=true;await flushIce();playRemote()}catch{}
   }else if(d.type==='call_ice'&&d.chatId===callChatId){
     if(pc&&remoteSet){try{await pc.addIceCandidate(d.candidate)}catch{}}
     else pendingIce.push(d.candidate);

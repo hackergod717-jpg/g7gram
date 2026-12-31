@@ -153,7 +153,7 @@ const server = http.createServer(async (req, res) => {
   const p = url.pathname;
   if (req.method === 'OPTIONS') return send(res, 200, { ok: true });
   try {
-    if (p === '/health') return send(res, 200, { ok: true, app: 'G7gram', version: 9, filesPersistent: true, users: db.users.length, files: db.files.length,
+    if (p === '/health') return send(res, 200, { ok: true, app: 'G7gram', version: 10, filesPersistent: true, users: db.users.length, files: db.files.length,
       groups: db.chats.filter(c => c.type === 'group').length, channels: db.chats.filter(c => c.type === 'channel').length, time: now() });
 
     // ---- Bot API (our own system): /bot<token>/getMe | sendMessage | getUpdates

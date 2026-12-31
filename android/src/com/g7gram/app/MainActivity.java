@@ -19,6 +19,9 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.media.RingtoneManager;
+import android.media.AudioManager;
+import android.media.AudioFocusRequest;
+import android.view.WindowManager;
 import android.net.Uri;
 
 public class MainActivity extends Activity {
@@ -39,8 +42,54 @@ public class MainActivity extends Activity {
             runOnUiThread(new Runnable() { @Override public void run() {
                 NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
                 if (nm != null) nm.cancel(CALL_NOTIF_ID);
+                endCallAudio();
             } });
         }
+        @JavascriptInterface public void callStarted() {
+            runOnUiThread(new Runnable() { @Override public void run() { startCallAudio(); } });
+        }
+    }
+
+    private AudioFocusRequest focusRequest;
+
+    /** Voice-call audio: without MODE_IN_COMMUNICATION + focus, WebView WebRTC
+        audio often plays for a second then goes silent on Android. */
+    private void startCallAudio() {
+        try {
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return;
+            if (Build.VERSION.SDK_INT >= 26) {
+                android.media.AudioAttributes aa = new android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build();
+                focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                    .setAudioAttributes(aa).setAcceptsDelayedFocusGain(true).build();
+                am.requestAudioFocus(focusRequest);
+            } else {
+                am.requestAudioFocus(null, AudioManager.STREAM_VOICE_CALL,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT);
+            }
+            am.setMode(AudioManager.MODE_IN_COMMUNICATION);
+            am.setSpeakerphoneOn(true);
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } catch (Exception ignored) {}
+    }
+
+    private void endCallAudio() {
+        try {
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (am != null) {
+                am.setSpeakerphoneOn(false);
+                am.setMode(AudioManager.MODE_NORMAL);
+                if (Build.VERSION.SDK_INT >= 26 && focusRequest != null) {
+                    am.abandonAudioFocusRequest(focusRequest);
+                    focusRequest = null;
+                } else if (Build.VERSION.SDK_INT < 26) {
+                    am.abandonAudioFocus(null);
+                }
+            }
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } catch (Exception ignored) {}
     }
 
     private void showCallNotification(String name) {
