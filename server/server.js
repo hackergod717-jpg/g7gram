@@ -1,10 +1,11 @@
 'use strict';
-/* G7gram server v5 — original app, NOT Telegram. No Telegram servers/tokens.
+/* G7gram server v6 — original app, NOT Telegram. No Telegram servers/tokens.
    v2: groups, channels, login-first client, Python-friendly Bot API.
    v3: file sending (users + bots), 10MB limit.
    v4: file bytes live inside the saved state (Postgres JSONB), so uploaded
    files survive redeploys/restarts instead of dying with the temp disk.
-   v5: emoji reactions on messages; edit/delete your own messages. */
+   v5: emoji reactions on messages; edit/delete your own messages.
+   v6: pinned message per chat (banner, real-time, clears on delete). */
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -124,6 +125,7 @@ function chatView(chat, meId) {
     username: isGroupLike ? (chat.username || '') : (other ? other.username : ''),
     otherId, otherChatId: other ? other.chatId : (isGroupLike ? groupChatId(chat) : null),
     isBot: !!(other && other.isBot), canPost: chat.type !== 'channel' || chat.ownerId === meId || (chat.admins || []).includes(meId),
+    pinnedMessage: (() => { const pm = chat.pinnedMessageId ? db.messages.find(m => m.id === chat.pinnedMessageId && m.chatId === chat.id) : null; return pm ? msgView(pm) : null; })(),
     lastMessage: last ? msgView(last) : null,
     unread: msgs.filter(m => m.fromId !== meId && !m.readBy.includes(meId)).length, lastMessageAt: chat.lastMessageAt };
 }
@@ -139,7 +141,7 @@ const server = http.createServer(async (req, res) => {
   const p = url.pathname;
   if (req.method === 'OPTIONS') return send(res, 200, { ok: true });
   try {
-    if (p === '/health') return send(res, 200, { ok: true, app: 'G7gram', version: 5, filesPersistent: true, users: db.users.length, files: db.files.length,
+    if (p === '/health') return send(res, 200, { ok: true, app: 'G7gram', version: 6, filesPersistent: true, users: db.users.length, files: db.files.length,
       groups: db.chats.filter(c => c.type === 'group').length, channels: db.chats.filter(c => c.type === 'channel').length, time: now() });
 
     // ---- Bot API (our own system): /bot<token>/getMe | sendMessage | getUpdates
@@ -378,13 +380,23 @@ const server = http.createServer(async (req, res) => {
         }
       }
       // ---- v5: reactions + edit/delete own messages ----
-      const msgOp = /^\/api\/chats\/(\d+)\/messages\/(\d+)(?:\/(react))?$/.exec(p);
+      const msgOp = /^\/api\/chats\/(\d+)\/messages\/(\d+)(?:\/(react|pin))?$/.exec(p);
       if (msgOp) {
         const chat = db.chats.find(c => c.id === Number(msgOp[1]));
         const msg = db.messages.find(m => m.id === Number(msgOp[2]) && m.chatId === Number(msgOp[1]));
         if (!chat || !msg || (!chat.members.includes(me.id) && chat.type !== 'channel'))
           return send(res, 404, { ok: false, error: 'message not found' });
         const broadcast = (type) => chat.members.forEach(mid => { if (mid !== me.id) pushTo(mid, { type, chatId: chat.id, message: msgView(msg) }); });
+        if (msgOp[3] === 'pin' && req.method === 'POST') {
+          if (!chat.members.includes(me.id)) return send(res, 403, { ok: false, error: 'join/subscribe first' });
+          if (chat.type === 'channel' && chat.ownerId !== me.id && !(chat.admins || []).includes(me.id))
+            return send(res, 403, { ok: false, error: 'only channel owner/admins can pin' });
+          chat.pinnedMessageId = chat.pinnedMessageId === msg.id ? null : msg.id;
+          save();
+          const pinned = chat.pinnedMessageId ? msgView(msg) : null;
+          chat.members.forEach(mid => { if (mid !== me.id) pushTo(mid, { type: 'pinned', chatId: chat.id, pinnedMessage: pinned }); });
+          return send(res, 200, { ok: true, pinnedMessage: pinned });
+        }
         if (msgOp[3] === 'react' && req.method === 'POST') {
           if (!chat.members.includes(me.id)) return send(res, 403, { ok: false, error: 'join/subscribe first' });
           const b = await readBody(req);
@@ -407,7 +419,7 @@ const server = http.createServer(async (req, res) => {
         }
         if (!msgOp[3] && req.method === 'DELETE') {
           if (msg.fromId !== me.id) return send(res, 403, { ok: false, error: 'you can only delete your own messages' });
-          db.messages = db.messages.filter(m => m.id !== msg.id); save(); broadcast('message_deleted');
+          db.messages = db.messages.filter(m => m.id !== msg.id); if (chat.pinnedMessageId === msg.id) chat.pinnedMessageId = null; save(); broadcast('message_deleted');
           return send(res, 200, { ok: true, deletedId: msg.id });
         }
         return send(res, 405, { ok: false, error: 'method not allowed' });
