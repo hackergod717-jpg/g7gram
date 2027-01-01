@@ -499,8 +499,18 @@ const server = http.createServer(async (req, res) => {
       return send(res, 404, { ok: false, error: 'not found' });
     }
 
+    // App download (APK stored base64-encoded so it ships as text)
+    if (p === '/G7gram.apk' || p === '/download') {
+      const fp = path.join(ROOT, 'G7gram.apk.b64');
+      if (fs.existsSync(fp)) {
+        const buf = Buffer.from(fs.readFileSync(fp, 'utf8'), 'base64');
+        res.writeHead(200, { 'Content-Type': 'application/vnd.android.package-archive', 'Content-Disposition': 'attachment; filename="G7gram.apk"', 'Content-Length': buf.length, 'Access-Control-Allow-Origin': '*' });
+        return res.end(buf);
+      }
+    }
+
     // Static client (same-origin deploy)
-    const files = { '/': 'index.html', '/index.html': 'index.html', '/logo.svg': 'logo.svg', '/logo.png': 'logo.png' };
+    const files = { '/': 'index.html', '/index.html': 'index.html', '/logo.svg': 'logo.svg', '/logo.png': 'logo.png', '/services': 'services.html', '/services.html': 'services.html' };
     if (files[p]) {
       const fp = path.join(ROOT, files[p]);
       if (fs.existsSync(fp)) {
