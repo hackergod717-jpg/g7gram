@@ -8,7 +8,8 @@
    v6: pinned message per chat (banner, real-time, clears on delete).
    v7: Telegram-style UI, voice messages, WebRTC voice calls.
    v8: reply with quote, forward, Saved Messages, in-chat search.
-   v9: call fix (ICE queue client-side), ringing ack, offline-peer notice. */
+   v9: call fix (ICE queue client-side), ringing ack, offline-peer notice.
+   v11: G7 Labs service orders saved in state/Postgres, awaiting payment. */
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -27,9 +28,11 @@ const MAX_FILE_BYTES = 10 * 1024 * 1024; // 10 MB decoded
 const UPLOAD_BODY_LIMIT = 15 * 1024 * 1024; // base64 inflates ~4/3
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
-let db = { seq: { user: 100000000, chat: 500000000, bot: 700000000, msg: 1 }, users: [], chats: [], messages: [], bots: [], sessions: [], files: [] };
+let db = { seq: { user: 100000000, chat: 500000000, bot: 700000000, msg: 1, order: 1 }, users: [], chats: [], messages: [], bots: [], sessions: [], files: [], orders: [] };
 if (fs.existsSync(DB_FILE)) { try { db = Object.assign(db, JSON.parse(fs.readFileSync(DB_FILE, 'utf8'))); } catch (e) { console.error('db parse error', e); } }
 if (!Array.isArray(db.files)) db.files = []; // v3 backward compat
+if (!Array.isArray(db.orders)) db.orders = [];
+if (!db.seq.order) db.seq.order = 1;
 let saveTimer = null, pgPool = null, pgSaving = Promise.resolve();
 // Storage: DATABASE_URL (Postgres, e.g. Neon/Supabase/Render) = persistent.
 // Without it: local JSON file — TESTING ONLY. On Render free the filesystem
@@ -40,7 +43,7 @@ async function initStorage() {
   pgPool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: /localhost|127\.0\.0\.1/.test(process.env.DATABASE_URL) ? false : { rejectUnauthorized: false } });
   await pgPool.query('CREATE TABLE IF NOT EXISTS g7gram_state (id INT PRIMARY KEY, data JSONB NOT NULL)');
   const r = await pgPool.query('SELECT data FROM g7gram_state WHERE id=1');
-  if (r.rows[0]) { db = Object.assign(db, r.rows[0].data); if (!Array.isArray(db.files)) db.files = []; console.log('Storage: Postgres (loaded existing state)'); }
+  if (r.rows[0]) { db = Object.assign(db, r.rows[0].data); if (!Array.isArray(db.files)) db.files = []; if (!Array.isArray(db.orders)) db.orders = []; if (!db.seq.order) db.seq.order = 1; console.log('Storage: Postgres (loaded existing state)'); }
   else { await pgPool.query('INSERT INTO g7gram_state(id,data) VALUES(1,$1)', [JSON.stringify(db)]); console.log('Storage: Postgres (new state)'); }
 }
 function save() { clearTimeout(saveTimer); saveTimer = setTimeout(() => {
@@ -55,6 +58,24 @@ function hashPassword(pw) { const salt = rand(16); const h = crypto.scryptSync(p
 function checkPassword(pw, stored) { try { const [salt, h] = stored.split(':'); const c = crypto.scryptSync(pw, salt, 64).toString('hex'); return crypto.timingSafeEqual(Buffer.from(c), Buffer.from(h)); } catch { return false; } }
 const pubUser = (u, self=false) => u && ({ id: u.id, chatId: u.chatId, username: u.username, displayName: u.displayName, ...(self?{email:u.email||'', emailVerified:!!u.emailVerified}:{}), phone: u.phone || '', pro: !!u.pro, isBot: !!u.isBot, createdAt: u.createdAt }); // email only shown to owner
 const pubBot = b => ({ id: b.id, chatId: b.chatId, name: b.name, username: b.username, ownerId: b.ownerId, createdAt: b.createdAt });
+const SERVICE_CATALOG = {
+  'story-video': { name: 'فيديو قصصي كرتوني قصير', price: 8000 },
+  'g7gram-bot': { name: 'بوت G7gram جاهز', price: 12000 },
+  'small-app': { name: 'تطبيق أو موقع صغير', price: 40000 },
+  'ad-video': { name: 'فيديو إعلاني قصير', price: 8000 },
+  'whatsapp-telegram-bot': { name: 'بوت واتساب أو تيليجرام', price: 12000 },
+  'logo-images': { name: 'شعار وصور لمشروعك', price: 5000 },
+  'tiktok-management': { name: 'إدارة حساب تيك توك', price: 25000, period: 'شهرياً' },
+  'shop-website': { name: 'موقع بسيط لمحلك', price: 25000 }
+};
+const orderRate = new Map(); // ip -> timestamps (spam guard only)
+const ORDER_STATUSES = ['بانتظار الدفع', 'تم تأكيد الدفع', 'قيد التنفيذ', 'تم التسليم', 'ملغي'];
+function isOrderAdmin(user) {
+  if (!user) return false;
+  const emails = String(process.env.G7_ADMIN_EMAILS || 'hackergod717@gmail.com').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+  const usernames = String(process.env.G7_ADMIN_USERNAMES || '').split(',').map(s => s.trim().replace(/^@/, '').toLowerCase()).filter(Boolean);
+  return emails.includes(String(user.email || '').toLowerCase()) || usernames.includes(String(user.username || '').toLowerCase());
+}
 function send(res, code, obj) { const body = JSON.stringify(obj); res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Methods': 'GET,POST,PATCH,DELETE,OPTIONS' }); res.end(body); }
 function readBody(req, limit = 1e6) { return new Promise((resolve) => { const chunks = []; let size = 0, tooLarge = false;
   req.on('data', c => { size += c.length; if (size > limit) { tooLarge = true; chunks.length = 0; } else if (!tooLarge) chunks.push(c); });
@@ -153,7 +174,7 @@ const server = http.createServer(async (req, res) => {
   const p = url.pathname;
   if (req.method === 'OPTIONS') return send(res, 200, { ok: true });
   try {
-    if (p === '/health') return send(res, 200, { ok: true, app: 'G7gram', version: 10, filesPersistent: true, users: db.users.length, files: db.files.length,
+    if (p === '/health') return send(res, 200, { ok: true, app: 'G7gram', version: 11, orders: (db.orders || []).length, filesPersistent: true, users: db.users.length, files: db.files.length,
       groups: db.chats.filter(c => c.type === 'group').length, channels: db.chats.filter(c => c.type === 'channel').length, time: now() });
 
     // ---- Bot API (our own system): /bot<token>/getMe | sendMessage | getUpdates
@@ -211,6 +232,57 @@ const server = http.createServer(async (req, res) => {
       }
       const msg = addMessage(chat, bot.id, text, attachment);
       return send(res, 200, { ok: true, result: botMsg(msg, chat) });
+    }
+
+    if (p === '/api/orders' && req.method === 'POST') {
+      const b = await readBody(req, 20000);
+      if (b.__tooLarge) return send(res, 413, { ok: false, error: 'الطلب كبير جداً' });
+      if (String(b.website || '').trim()) return send(res, 400, { ok: false, error: 'تعذر إرسال الطلب' }); // honeypot
+      const customerName = String(b.customerName || '').trim().replace(/\s+/g, ' ');
+      const contact = String(b.contact || '').trim().replace(/\s+/g, ' ');
+      const serviceId = String(b.serviceId || '').trim();
+      const details = String(b.details || '').trim();
+      const service = SERVICE_CATALOG[serviceId];
+      if (customerName.length < 2 || customerName.length > 80) return send(res, 400, { ok: false, error: 'اكتب اسمك (من حرفين إلى 80 حرفاً)' });
+      if (contact.length < 3 || contact.length > 120) return send(res, 400, { ok: false, error: 'اكتب وسيلة تواصل صحيحة (رقم أو حساب)' });
+      if (!service) return send(res, 400, { ok: false, error: 'اختر خدمة من القائمة' });
+      if (details.length < 5 || details.length > 2000) return send(res, 400, { ok: false, error: 'اكتب تفاصيل الطلب (من 5 إلى 2000 حرف)' });
+      const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').split(',')[0].trim();
+      const cutoff = Date.now() - 60 * 60 * 1000;
+      const recent = (orderRate.get(ip) || []).filter(t => t > cutoff);
+      if (recent.length >= 5) return send(res, 429, { ok: false, error: 'وصلت طلبات كثيرة منك، انتظر قليلاً ثم حاول مرة أخرى' });
+      recent.push(Date.now()); orderRate.set(ip, recent);
+      if (!Array.isArray(db.orders)) db.orders = [];
+      if (!db.seq.order) db.seq.order = 1;
+      const order = { id: 'G7-' + String(db.seq.order++).padStart(6, '0'), customerName, contact,
+        serviceId, serviceName: service.name, startingPrice: service.price, pricePeriod: service.period || '',
+        priceNegotiable: true, details, status: 'بانتظار الدفع', createdAt: now() };
+      db.orders.push(order); save();
+      return send(res, 201, { ok: true, orderId: order.id, status: order.status,
+        message: 'وصل طلبك. نرد عليك بوصف المنتج والسعر القابل للتفاوض، والتسليم الكامل بعد تأكيد الدفع.' });
+    }
+
+    if (p === '/api/orders' && req.method === 'GET') {
+      const me = authUser(req, url);
+      if (!me) return send(res, 401, { ok: false, error: 'سجّل دخولك إلى G7gram أولاً' });
+      if (!isOrderAdmin(me)) return send(res, 403, { ok: false, error: 'هذه الصفحة خاصة بمدير G7 Labs' });
+      const orders = [...(db.orders || [])].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+      return send(res, 200, { ok: true, orders, statuses: ORDER_STATUSES });
+    }
+    const orderStatusMatch = /^\/api\/orders\/(G7-\d{6})\/status$/.exec(p);
+    if (orderStatusMatch && req.method === 'PATCH') {
+      const me = authUser(req, url);
+      if (!me) return send(res, 401, { ok: false, error: 'سجّل دخولك إلى G7gram أولاً' });
+      if (!isOrderAdmin(me)) return send(res, 403, { ok: false, error: 'هذه الصفحة خاصة بمدير G7 Labs' });
+      const b = await readBody(req, 5000);
+      const status = String(b.status || '').trim();
+      if (!ORDER_STATUSES.includes(status)) return send(res, 400, { ok: false, error: 'حالة طلب غير صحيحة' });
+      const order = (db.orders || []).find(o => o.id === orderStatusMatch[1]);
+      if (!order) return send(res, 404, { ok: false, error: 'الطلب غير موجود' });
+      order.status = status;
+      order.updatedAt = now();
+      save();
+      return send(res, 200, { ok: true, order });
     }
 
     if (p === '/api/register' && req.method === 'POST') {
@@ -510,7 +582,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     // Static client (same-origin deploy)
-    const files = { '/': 'index.html', '/index.html': 'index.html', '/logo.svg': 'logo.svg', '/logo.png': 'logo.png', '/services': 'services.html', '/services.html': 'services.html' };
+    const files = { '/': 'index.html', '/index.html': 'index.html', '/logo.svg': 'logo.svg', '/logo.png': 'logo.png', '/services': 'services.html', '/services.html': 'services.html', '/orders-admin': 'orders-admin.html', '/orders-admin.html': 'orders-admin.html' };
     if (files[p]) {
       const fp = path.join(ROOT, files[p]);
       if (fs.existsSync(fp)) {

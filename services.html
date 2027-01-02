@@ -29,12 +29,16 @@
   section h2{margin-top:0}
   .links{display:flex;flex-wrap:wrap;gap:12px}
   label{display:block;margin:14px 0 6px;font-weight:700}
-  select,textarea{width:100%;border-radius:12px;border:1px solid #2c425a;background:#0f1b28;color:var(--text);padding:12px;font-family:inherit;font-size:16px}
+  input,select,textarea{width:100%;border-radius:12px;border:1px solid #2c425a;background:#0f1b28;color:var(--text);padding:12px;font-family:inherit;font-size:16px}
   textarea{min-height:110px;resize:vertical}
   #orderText{background:#0b141f;border:1px dashed #33506e}
   .note{color:var(--muted);font-size:15px}
   .warn{border-inline-start:4px solid #ffb020;background:#2a2113;border-radius:10px;padding:12px 16px;margin-top:18px}
-  #copied{color:var(--ok);font-weight:700;min-height:28px}
+  #orderStatus{font-weight:700;min-height:32px;margin-top:14px}
+  #orderStatus.ok{color:var(--ok)}
+  #orderStatus.err{color:#ff7b72}
+  button:disabled{opacity:.55;cursor:wait}
+  .hp{position:absolute!important;left:-9999px!important;width:1px;height:1px;opacity:0}
   footer{text-align:center;color:var(--muted);margin-top:40px;font-size:14px}
 </style>
 </head>
@@ -55,7 +59,7 @@
       <p>قصة قصيرة مرسومة ومتحركة بصوت راوٍ وكلمات تظهر على الشاشة، مثل قصص حسابنا على تيك توك. مناسبة لقناتك أو مشروعك أو هدية لشخص تحبه.</p>
       <div class="price"><small>يبدأ من</small> 8,000 د.ع</div>
       <span class="nego">🤝 السعر قابل للتفاوض</span>
-      <button class="primary" data-service="فيديو قصصي كرتوني قصير (يبدأ من 8,000 د.ع — السعر قابل للتفاوض)">اطلب هذه الخدمة</button>
+      <button class="primary" data-service="story-video">اطلب هذه الخدمة</button>
     </article>
 
     <article class="card">
@@ -64,7 +68,7 @@
       <p>بوت على تطبيق G7gram يرد على الناس، أو يلعب معهم، أو يخدم زبائنك بردود جاهزة — يُبنى حسب طلبك ويُسلَّم جاهزاً للتشغيل.</p>
       <div class="price"><small>يبدأ من</small> 12,000 د.ع</div>
       <span class="nego">🤝 السعر قابل للتفاوض</span>
-      <button class="primary" data-service="بوت G7gram جاهز (يبدأ من 12,000 د.ع — السعر قابل للتفاوض)">اطلب هذه الخدمة</button>
+      <button class="primary" data-service="g7gram-bot">اطلب هذه الخدمة</button>
     </article>
 
     <article class="card">
@@ -73,7 +77,7 @@
       <p>صفحة أو موقع أو تطبيق بسيط لفكرتك أو محلك، مثل تطبيق G7gram نفسه — تصميم عربي نظيف يشتغل على الموبايل.</p>
       <div class="price"><small>يبدأ من</small> 40,000 د.ع</div>
       <span class="nego">🤝 السعر قابل للتفاوض</span>
-      <button class="primary" data-service="تطبيق أو موقع صغير (يبدأ من 40,000 د.ع — السعر قابل للتفاوض)">اطلب هذه الخدمة</button>
+      <button class="primary" data-service="small-app">اطلب هذه الخدمة</button>
     </article>
 
     <article class="card">
@@ -82,7 +86,7 @@
       <p>إعلان قصير لمحلك أو منتجك أو خدمتك بصوت وكلمات واضحة على الشاشة، جاهز للنشر على تيك توك وإنستغرام.</p>
       <div class="price"><small>يبدأ من</small> 8,000 د.ع</div>
       <span class="nego">🤝 السعر قابل للتفاوض</span>
-      <button class="primary" data-service="فيديو إعلاني قصير (يبدأ من 8,000 د.ع — السعر قابل للتفاوض)">اطلب هذه الخدمة</button>
+      <button class="primary" data-service="ad-video">اطلب هذه الخدمة</button>
     </article>
 
     <article class="card">
@@ -91,7 +95,7 @@
       <p>بوت يرد على زبائنك تلقائياً بالأسعار والمواعيد والطلبات، أو يرسل تنبيهات وعروض — يُضبط حسب شغلك.</p>
       <div class="price"><small>يبدأ من</small> 12,000 د.ع</div>
       <span class="nego">🤝 السعر قابل للتفاوض</span>
-      <button class="primary" data-service="بوت واتساب أو تيليجرام (يبدأ من 12,000 د.ع — السعر قابل للتفاوض)">اطلب هذه الخدمة</button>
+      <button class="primary" data-service="whatsapp-telegram-bot">اطلب هذه الخدمة</button>
     </article>
 
     <article class="card">
@@ -100,7 +104,7 @@
       <p>شعار بسيط وصور منشورات لحسابك أو محلك بألوان متناسقة وخط عربي واضح، جاهزة للنشر مباشرة.</p>
       <div class="price"><small>يبدأ من</small> 5,000 د.ع</div>
       <span class="nego">🤝 السعر قابل للتفاوض</span>
-      <button class="primary" data-service="شعار وصور لمشروعك (يبدأ من 5,000 د.ع — السعر قابل للتفاوض)">اطلب هذه الخدمة</button>
+      <button class="primary" data-service="logo-images">اطلب هذه الخدمة</button>
     </article>
 
     <article class="card">
@@ -109,7 +113,7 @@
       <p>أفكار فيديوهات ونشر منتظم وعناوين وهاشتاقات لحسابك، حتى يكبر حسابك خطوة خطوة بمحتوى ثابت.</p>
       <div class="price"><small>يبدأ من</small> 25,000 د.ع <small>شهرياً</small></div>
       <span class="nego">🤝 السعر قابل للتفاوض</span>
-      <button class="primary" data-service="إدارة حساب تيك توك (يبدأ من 25,000 د.ع شهرياً — السعر قابل للتفاوض)">اطلب هذه الخدمة</button>
+      <button class="primary" data-service="tiktok-management">اطلب هذه الخدمة</button>
     </article>
 
     <article class="card">
@@ -118,7 +122,7 @@
       <p>صفحة تعريفية لمحلك أو خدمتك فيها منتجاتك وأسعارك وروابط التواصل، تشتغل على الموبايل بسرعة.</p>
       <div class="price"><small>يبدأ من</small> 25,000 د.ع</div>
       <span class="nego">🤝 السعر قابل للتفاوض</span>
-      <button class="primary" data-service="موقع بسيط لمحلك (يبدأ من 25,000 د.ع — السعر قابل للتفاوض)">اطلب هذه الخدمة</button>
+      <button class="primary" data-service="shop-website">اطلب هذه الخدمة</button>
     </article>
   </div>
 
@@ -142,49 +146,69 @@
   </section>
 
   <section id="order">
-    <h2>اطلب خدمة</h2>
-    <p class="note">اختر الخدمة واكتب وصف طلبك، وبعدها انسخ نص الطلب الجاهز وأرسله لصاحب الخدمة بالطريقة اللي تتفقون عليها. هذه الصفحة لا ترسل شيئاً لأي جهة ولا تجمع أي بيانات شخصية.</p>
-    <label for="service">الخدمة</label>
-    <select id="service">
-      <option>فيديو قصصي كرتوني قصير (يبدأ من 8,000 د.ع — السعر قابل للتفاوض)</option>
-      <option>بوت G7gram جاهز (يبدأ من 12,000 د.ع — السعر قابل للتفاوض)</option>
-      <option>تطبيق أو موقع صغير (يبدأ من 40,000 د.ع — السعر قابل للتفاوض)</option>
-      <option>فيديو إعلاني قصير (يبدأ من 8,000 د.ع — السعر قابل للتفاوض)</option>
-      <option>بوت واتساب أو تيليجرام (يبدأ من 12,000 د.ع — السعر قابل للتفاوض)</option>
-      <option>شعار وصور لمشروعك (يبدأ من 5,000 د.ع — السعر قابل للتفاوض)</option>
-      <option>إدارة حساب تيك توك (يبدأ من 25,000 د.ع شهرياً — السعر قابل للتفاوض)</option>
-      <option>موقع بسيط لمحلك (يبدأ من 25,000 د.ع — السعر قابل للتفاوض)</option>
-    </select>
-    <label for="desc">وصف الطلب</label>
-    <textarea id="desc" placeholder="مثال: أريد فيديو قصة رعب قصيرة عن بيت قديم، مدته دقيقة تقريباً..."></textarea>
-    <label for="orderText">نص الطلب الجاهز للنسخ</label>
-    <textarea id="orderText" readonly></textarea>
-    <p><button class="primary" id="copyBtn" type="button">نسخ نص الطلب</button></p>
-    <div id="copied" role="status"></div>
-    <div class="warn">السعر قابل للتفاوض ويُتفق عليه مع صاحب الخدمة قبل البدء، والسعر النهائي يعتمد على حجم الطلب. قبل الدفع نرسل لك وصف المنتج المطلوب فقط، والتسليم الكامل بعد تأكيد الدفع. لا توجد أي وعود ربح — أنت تطلب خدمة محددة وتستلمها، وبس.</div>
+    <h2>📝 اطلب خدمة</h2>
+    <p class="note">عبّي النموذج واضغط «إرسال الطلب» ويوصلنا مباشرة. كل الأسعار تبدأ من المبلغ المكتوب و<strong>السعر قابل للتفاوض</strong> 🤝</p>
+    <form id="orderForm" novalidate>
+      <label for="customerName">اسمك</label>
+      <input id="customerName" name="customerName" type="text" required minlength="2" maxlength="80" autocomplete="name" placeholder="مثال: أحمد">
+      <label for="contact">وسيلة التواصل</label>
+      <input id="contact" name="contact" type="text" required minlength="3" maxlength="120" autocomplete="tel" placeholder="رقم واتساب أو حساب تيك توك / إنستغرام">
+      <label for="service">الخدمة</label>
+      <select id="service" name="serviceId" required>
+        <option value="story-video">فيديو قصصي كرتوني قصير — يبدأ من 8,000 د.ع — السعر قابل للتفاوض</option>
+        <option value="g7gram-bot">بوت G7gram جاهز — يبدأ من 12,000 د.ع — السعر قابل للتفاوض</option>
+        <option value="small-app">تطبيق أو موقع صغير — يبدأ من 40,000 د.ع — السعر قابل للتفاوض</option>
+        <option value="ad-video">فيديو إعلاني قصير — يبدأ من 8,000 د.ع — السعر قابل للتفاوض</option>
+        <option value="whatsapp-telegram-bot">بوت واتساب أو تيليجرام — يبدأ من 12,000 د.ع — السعر قابل للتفاوض</option>
+        <option value="logo-images">شعار وصور لمشروعك — يبدأ من 5,000 د.ع — السعر قابل للتفاوض</option>
+        <option value="tiktok-management">إدارة حساب تيك توك — يبدأ من 25,000 د.ع شهرياً — السعر قابل للتفاوض</option>
+        <option value="shop-website">موقع بسيط لمحلك — يبدأ من 25,000 د.ع — السعر قابل للتفاوض</option>
+      </select>
+      <label for="desc">تفاصيل الطلب</label>
+      <textarea id="desc" name="details" required minlength="5" maxlength="2000" placeholder="مثال: أريد فيديو قصة رعب قصيرة عن بيت قديم، مدته دقيقة تقريباً..."></textarea>
+      <input class="hp" name="website" type="text" tabindex="-1" autocomplete="off" aria-hidden="true">
+      <p><button class="primary" id="sendBtn" type="submit" style="width:100%">📨 إرسال الطلب</button></p>
+      <div id="orderStatus" role="status" aria-live="polite"></div>
+    </form>
+    <div class="warn">السعر قابل للتفاوض ويُتفق عليه قبل البدء، والسعر النهائي يعتمد على حجم الطلب. قبل الدفع نرسل لك وصف المنتج المطلوب فقط، والتسليم الكامل بعد تأكيد الدفع. لا توجد أي وعود ربح — أنت تطلب خدمة محددة وتستلمها، وبس.</div>
   </section>
 
   <footer>G7gram — خدمات G7</footer>
 </div>
 <script>
-  const service=document.getElementById('service'),desc=document.getElementById('desc'),
-        out=document.getElementById('orderText'),copied=document.getElementById('copied');
-  function render(){
-    out.value='طلب خدمة من صفحة خدمات G7\nالخدمة: '+service.value+'\nوصف الطلب: '+(desc.value.trim()||'(اكتب وصف طلبك هنا)');
-  }
-  service.addEventListener('change',render);
-  desc.addEventListener('input',render);
+  const form=document.getElementById('orderForm'),service=document.getElementById('service'),
+        statusBox=document.getElementById('orderStatus'),sendBtn=document.getElementById('sendBtn');
   document.querySelectorAll('[data-service]').forEach(b=>b.addEventListener('click',()=>{
-    service.value=b.dataset.service;render();
+    service.value=b.dataset.service;
     document.getElementById('order').scrollIntoView({behavior:'smooth'});
-    desc.focus();
+    document.getElementById('customerName').focus({preventScroll:true});
   }));
-  document.getElementById('copyBtn').addEventListener('click',async()=>{
-    render();
-    try{await navigator.clipboard.writeText(out.value);copied.textContent='✅ تم نسخ نص الطلب، الصقه وأرسله لصاحب الخدمة.';}
-    catch(e){out.select();document.execCommand('copy');copied.textContent='✅ تم نسخ نص الطلب، الصقه وأرسله لصاحب الخدمة.';}
+  form.addEventListener('submit',async(e)=>{
+    e.preventDefault();
+    statusBox.className='';statusBox.textContent='';
+    if(!form.checkValidity()){form.reportValidity();return;}
+    const payload={
+      customerName:document.getElementById('customerName').value.trim(),
+      contact:document.getElementById('contact').value.trim(),
+      serviceId:service.value,
+      details:document.getElementById('desc').value.trim(),
+      website:form.elements.website.value
+    };
+    sendBtn.disabled=true;sendBtn.textContent='⏳ جاري إرسال الطلب...';
+    try{
+      const r=await fetch('/api/orders',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+      const data=await r.json().catch(()=>({}));
+      if(!r.ok||!data.ok) throw new Error(data.error||'تعذر إرسال الطلب، حاول مرة أخرى');
+      statusBox.className='ok';
+      statusBox.textContent='✅ '+data.message+' رقم طلبك: '+data.orderId+' — الحالة: '+data.status;
+      form.reset();
+    }catch(err){
+      statusBox.className='err';
+      statusBox.textContent='❌ '+err.message;
+    }finally{
+      sendBtn.disabled=false;sendBtn.textContent='📨 إرسال الطلب';
+    }
   });
-  render();
 </script>
 </body>
 </html>

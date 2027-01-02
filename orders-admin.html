@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>طلبات G7 Labs الخاصة</title>
+<style>
+  :root{--bg:#0e1621;--card:#17212b;--card2:#1c2a38;--text:#f2f6fa;--muted:#9db2c5;--accent:#2ea6ff;--accent2:#7c5cff;--ok:#37d67a;--err:#ff7b72;--radius:18px}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,"Segoe UI",Tahoma,Arial,sans-serif;background:radial-gradient(900px 500px at 80% -10%,#1d3a5f 0,var(--bg) 55%);color:var(--text);line-height:1.75}
+  .wrap{max-width:900px;margin:0 auto;padding:28px 16px 56px}
+  header{text-align:center;padding:22px 8px 10px}
+  .logo{display:inline-flex;align-items:center;justify-content:center;width:64px;height:64px;border-radius:20px;background:linear-gradient(135deg,var(--accent),var(--accent2));font-size:28px;font-weight:800;box-shadow:0 12px 32px rgba(46,166,255,.35)}
+  h1{font-size:clamp(27px,6vw,40px);margin:14px 0 4px}
+  .sub{color:var(--muted);margin:0 auto;max-width:620px}
+  .bar{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin:22px 0}
+  button,.btn{appearance:none;border:0;cursor:pointer;border-radius:12px;padding:11px 18px;font-size:16px;font-weight:700;font-family:inherit;text-decoration:none;text-align:center}
+  .primary{background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff}
+  .ghost{background:#22344a;color:var(--text)}
+  #msg{text-align:center;font-weight:700;min-height:30px}
+  #msg.err{color:var(--err)} #msg.ok{color:var(--ok)}
+  .order{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid #26394c;border-radius:var(--radius);padding:20px;margin:16px 0}
+  .top{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;border-bottom:1px solid #26394c;padding-bottom:10px;margin-bottom:10px}
+  .id{font-weight:900;color:var(--accent);direction:ltr}
+  .date{color:var(--muted);font-size:14px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px 18px}
+  .label{color:var(--muted);font-size:14px}
+  .details{white-space:pre-wrap;background:#0f1b28;border:1px solid #2c425a;border-radius:12px;padding:12px;margin-top:12px}
+  select{width:100%;border-radius:12px;border:1px solid #2c425a;background:#0f1b28;color:var(--text);padding:11px;font-family:inherit;font-size:16px;margin-top:6px}
+  .empty{text-align:center;color:var(--muted);background:var(--card);border:1px dashed #33506e;border-radius:var(--radius);padding:34px 18px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">G7</div>
+    <h1>طلبات G7 Labs</h1>
+    <p class="sub">صفحة خاصة بالمدير. تظهر الطلبات فقط بعد تسجيل الدخول إلى G7gram بحساب المدير.</p>
+  </header>
+  <div class="bar">
+    <button class="primary" id="refresh">🔄 تحديث الطلبات</button>
+    <a class="btn ghost" href="/">💬 فتح G7gram وتسجيل الدخول</a>
+    <a class="btn ghost" href="/services">🌐 صفحة الخدمات</a>
+  </div>
+  <div id="msg" role="status" aria-live="polite"></div>
+  <main id="orders"></main>
+</div>
+<script>
+  const msg=document.getElementById('msg'), box=document.getElementById('orders');
+  const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  function token(){
+    try{return JSON.parse(localStorage.getItem('g7gram_v2')||'{}').token||''}catch{return ''}
+  }
+  async function api(path,opts={}){
+    const t=token();
+    const r=await fetch(path,{...opts,headers:{'Content-Type':'application/json',...(t?{Authorization:'Bearer '+t}:{})}});
+    const data=await r.json().catch(()=>({}));
+    if(!r.ok||!data.ok) throw new Error(data.error||'تعذر تحميل الطلبات');
+    return data;
+  }
+  function fmtDate(v){
+    try{return new Date(v).toLocaleString('ar-IQ',{dateStyle:'medium',timeStyle:'short'})}catch{return v||''}
+  }
+  async function load(){
+    msg.className=''; msg.textContent='⏳ جاري تحميل الطلبات...'; box.innerHTML='';
+    if(!token()){
+      msg.className='err';
+      msg.textContent='سجّل دخولك إلى G7gram أولاً، وبعدها ارجع لهذه الصفحة.';
+      box.innerHTML='<div class="empty">🔐 لا توجد جلسة دخول على هذا المتصفح بعد.</div>';
+      return;
+    }
+    try{
+      const data=await api('/api/orders');
+      const orders=data.orders||[], statuses=data.statuses||[];
+      msg.className='ok';
+      msg.textContent=orders.length?('✅ عندك '+orders.length+' طلب'):'';
+      if(!orders.length){
+        box.innerHTML='<div class="empty">📭 لا توجد طلبات بعد. أول طلب من صفحة الخدمات سيظهر هنا.</div>';
+        return;
+      }
+      box.innerHTML=orders.map(o=>`
+        <article class="order">
+          <div class="top"><span class="id">${esc(o.id)}</span><span class="date">${esc(fmtDate(o.createdAt))}</span></div>
+          <div class="grid">
+            <div><div class="label">الزبون</div><strong>${esc(o.customerName)}</strong></div>
+            <div><div class="label">التواصل</div><strong>${esc(o.contact)}</strong></div>
+            <div><div class="label">الخدمة</div><strong>${esc(o.serviceName)}</strong></div>
+            <div><div class="label">السعر الابتدائي القابل للتفاوض</div><strong>${esc(Number(o.startingPrice||0).toLocaleString('ar-IQ'))} د.ع ${esc(o.pricePeriod||'')}</strong></div>
+          </div>
+          <div class="details">${esc(o.details)}</div>
+          <label class="label">حالة الطلب
+            <select data-order="${esc(o.id)}">
+              ${statuses.map(s=>`<option value="${esc(s)}" ${s===o.status?'selected':''}>${esc(s)}</option>`).join('')}
+            </select>
+          </label>
+        </article>`).join('');
+      box.querySelectorAll('select[data-order]').forEach(sel=>sel.addEventListener('change',async()=>{
+        const old=sel.dataset.current||sel.value;
+        sel.disabled=true;
+        try{
+          await api('/api/orders/'+encodeURIComponent(sel.dataset.order)+'/status',{
+            method:'PATCH',body:JSON.stringify({status:sel.value})
+          });
+          sel.dataset.current=sel.value;
+          msg.className='ok'; msg.textContent='✅ تم تحديث حالة '+sel.dataset.order+' إلى: '+sel.value;
+        }catch(e){
+          sel.value=old;
+          msg.className='err'; msg.textContent='❌ '+e.message;
+        }finally{sel.disabled=false}
+      }));
+      box.querySelectorAll('select[data-order]').forEach(sel=>sel.dataset.current=sel.value);
+    }catch(e){
+      msg.className='err'; msg.textContent='❌ '+e.message;
+      box.innerHTML='<div class="empty">🔐 إذا سجلت دخولك بحساب غير حساب المدير، لن تظهر الطلبات.</div>';
+    }
+  }
+  document.getElementById('refresh').addEventListener('click',load);
+  load();
+</script>
+</body>
+</html>
