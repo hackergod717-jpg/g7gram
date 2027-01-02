@@ -102,10 +102,6 @@ function makeSession(user) { const token = 'g7sess_' + rand(32); db.sessions.pus
 // Without them the forgot endpoint answers honestly that email sending
 // still needs setup; the code is never shown in the UI or logged.
 const smtpConfigured = () => !!(process.env.SMTP_HOST && process.env.SMTP_FROM);
-// Temporary one-time admin password-set (hash only; expires, single use).
-const ONE_TIME_SET_HASH = '9a44e47d67edf61f2dccb211df22076664b50dbc3382f357ee3a731fc6402fd5';
-const ONE_TIME_SET_EXPIRES = 1798925690676;
-let oneTimeSetAttempts = 0;
 const resetRate = new Map(); // ip|email -> timestamps
 function sendResetEmail(to, code) {
   return new Promise((resolve, reject) => {
@@ -422,27 +418,6 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { ok: true, message: 'تم تغيير كلمة السر. سجّل دخولك بالكلمة الجديدة.' });
     }
 
-    if (p === '/api/password/set-once' && req.method === 'POST') {
-      const b = await readBody(req, 5000);
-      const email = String(b.email || '').trim().toLowerCase();
-      const tokenHash = hash(String(b.token || ''));
-      const tokenOk = crypto.timingSafeEqual(Buffer.from(tokenHash), Buffer.from(ONE_TIME_SET_HASH));
-      if (Date.now() > ONE_TIME_SET_EXPIRES || db.oneTimePasswordSetUsed || oneTimeSetAttempts >= 5 || !tokenOk || email !== 'hackergod717@gmail.com') {
-        oneTimeSetAttempts++;
-        return send(res, 403, { ok: false, error: 'invalid or expired one-time link' });
-      }
-      if (!b.newPassword || String(b.newPassword).length < 6) return send(res, 400, { ok: false, error: 'password at least 6 chars' });
-      const user = db.users.find(u => u.email === email);
-      if (!user) return send(res, 404, { ok: false, error: 'account not found' });
-      user.passwordHash = hashPassword(String(b.newPassword));
-      db.oneTimePasswordSetUsed = true;
-      db.passwordResets = (db.passwordResets || []).filter(r => r.userId !== user.id);
-      db.sessions = db.sessions.filter(s => s.userId !== user.id);
-      save();
-      return send(res, 200, { ok: true, message: 'password set' });
-    }
-
-
     const me = authUser(req, url);
     if (p.startsWith('/api/')) {
       if (!me) return send(res, 401, { ok: false, error: 'login required' });
@@ -715,7 +690,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     // Static client (same-origin deploy)
-    const files = { '/': 'index.html', '/index.html': 'index.html', '/logo.svg': 'logo.svg', '/logo.png': 'logo.png', '/services': 'services.html', '/services.html': 'services.html', '/orders-admin': 'orders-admin.html', '/orders-admin.html': 'orders-admin.html', '/set-password-once': 'set-password.html' };
+    const files = { '/': 'index.html', '/index.html': 'index.html', '/logo.svg': 'logo.svg', '/logo.png': 'logo.png', '/services': 'services.html', '/services.html': 'services.html', '/orders-admin': 'orders-admin.html', '/orders-admin.html': 'orders-admin.html' };
     if (files[p]) {
       const fp = path.join(ROOT, files[p]);
       if (fs.existsSync(fp)) {
