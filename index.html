@@ -210,6 +210,18 @@ body.dark .view{background:#0e1621}
     <input class="field" id="authPass" type="password" placeholder="••••••••" autocomplete="current-password">
     <div style="height:16px"></div>
     <button class="btn" id="authBtn">تسجيل الدخول</button>
+    <button class="btn2" id="forgotBtn" style="width:100%;margin-top:8px">نسيت كلمة المرور؟</button>
+    <div id="forgotBox" class="hidden">
+      <p class="small">اكتب إيميل حسابك أعلاه، ونرسل له رمز استرجاع من 6 أرقام صالح 15 دقيقة.</p>
+      <button class="btn2" id="sendCodeBtn" style="width:100%">إرسال رمز الاسترجاع إلى الإيميل</button>
+      <label>رمز الاسترجاع</label>
+      <input class="field" id="resetCode" inputmode="numeric" autocomplete="one-time-code" dir="ltr" style="text-align:left" placeholder="123456">
+      <label>كلمة السر الجديدة</label>
+      <input class="field" id="resetPass" type="password" placeholder="••••••••" autocomplete="new-password">
+      <div style="height:10px"></div>
+      <button class="btn" id="resetBtn">تغيير كلمة السر</button>
+      <p class="small" id="forgotMsg"></p>
+    </div>
     <div class="err hidden" id="authErr"></div>
     <details>
       <summary>إعدادات متقدمة — رابط الخادم</summary>
@@ -397,7 +409,7 @@ async function api(path,opts={}){
   catch(e){throw new Error('تعذر الاتصال بالخادم. تأكد من الإنترنت، وإذا كان الخادم المجاني نائماً انتظر حوالي دقيقة وحاول مجدداً.')}
   const d=await r.json().catch(()=>({}));
   if(r.status===401&&S.token){logout(false);throw new Error('انتهت الجلسة، سجّل دخولك مجدداً.')}
-  if(!r.ok){const map={'invalid email or password':'الإيميل أو كلمة السر غير صحيحة. إذا أول مرة، اضغط «إنشاء حساب» أولاً.','valid email required':'اكتب إيميل صحيح.','username: 3-32 chars a-z 0-9 _':'اسم المستخدم لازم يكون بالإنجليزي فقط (a-z و0-9 و_) ومن 3 إلى 32 حرف.','password at least 6 chars':'كلمة السر لازم تكون 6 أحرف أو أكثر.','email already registered':'هذا الإيميل مسجل قبل، جرّب تسجيل الدخول.','username taken':'اسم المستخدم مأخوذ، اختر غيره.','file too large (max 10MB)':'الملف كبير، الحد الأقصى 10 ميغابايت.','file not found':'الملف غير موجود على الخادم.'};throw new Error(map[d.error]||d.error||('HTTP '+r.status))}
+  if(!r.ok){const map={'invalid email or password':'الإيميل أو كلمة السر غير صحيحة. إذا أول مرة، اضغط «إنشاء حساب» أولاً.','valid email required':'اكتب إيميل صحيح.','username: 3-32 chars a-z 0-9 _':'اسم المستخدم لازم يكون بالإنجليزي فقط (a-z و0-9 و_) ومن 3 إلى 32 حرف.','password at least 6 chars':'كلمة السر لازم تكون 6 أحرف أو أكثر.','email already registered':'هذا الإيميل مسجل قبل، جرّب تسجيل الدخول.','username taken':'اسم المستخدم مأخوذ، اختر غيره.','file too large (max 10MB)':'الملف كبير، الحد الأقصى 10 ميغابايت.','file not found':'الملف غير موجود على الخادم.','invalid or expired reset code':'رمز الاسترجاع غير صحيح أو منتهٍ، اطلب رمزاً جديداً.','too many reset requests, try later':'طلبت الرمز مرات كثيرة، انتظر قليلاً ثم حاول مجدداً.'};throw new Error(d.message||map[d.error]||d.error||('HTTP '+r.status))}
   return d;
 }
 const typeLabel=c=>c.type==='saved'?'محفوظة 🔖':c.type==='group'?'مجموعة 👥':c.type==='channel'?'قناة 📣':c.isBot?'بوت 🤖':'خاصة';
@@ -454,6 +466,24 @@ $('authBtn').onclick=async()=>{
   }catch(e){authError(e.message)}
   finally{$('authBtn').disabled=false;$('authBtn').textContent=authMode==='login'?'تسجيل الدخول':'إنشاء الحساب والدخول'}
 };
+$('forgotBtn').onclick=()=>$('forgotBox').classList.toggle('hidden');
+$('sendCodeBtn').onclick=async()=>{
+  const email=$('authEmail').value.trim();
+  if(!email)return authError('اكتب إيميل حسابك أولاً.');
+  $('sendCodeBtn').disabled=true;
+  try{const d=await api('/api/password/forgot',{method:'POST',body:JSON.stringify({email})});
+    $('forgotMsg').textContent=d.message||'تم إرسال الرمز.';$('authErr').classList.add('hidden');}
+  catch(e){$('forgotMsg').textContent=e.message}
+  finally{$('sendCodeBtn').disabled=false}};
+$('resetBtn').onclick=async()=>{
+  const email=$('authEmail').value.trim(),code=$('resetCode').value.trim(),newPassword=$('resetPass').value;
+  if(!email||!code||!newPassword)return authError('اكتب الإيميل والرمز وكلمة السر الجديدة.');
+  $('resetBtn').disabled=true;
+  try{const d=await api('/api/password/reset',{method:'POST',body:JSON.stringify({email,code,newPassword})});
+    $('forgotMsg').textContent=d.message||'تم تغيير كلمة السر.';$('authPass').value='';setAuthMode('login');
+    toast('تم تغيير كلمة السر ✓ سجّل دخولك بالجديدة');}
+  catch(e){$('forgotMsg').textContent=e.message}
+  finally{$('resetBtn').disabled=false}};
 function logout(notify=true){S.token='';S.me=null;currentChat=null;save();if(ws)try{ws.close()}catch{} closePane();showAuth();if(notify)toast('تم تسجيل الخروج')}
 $('logoutBtn').onclick=()=>logout(true);
 $('connRetry').onclick=()=>renderChats();

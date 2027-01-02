@@ -9,11 +9,16 @@
    v7: Telegram-style UI, voice messages, WebRTC voice calls.
    v8: reply with quote, forward, Saved Messages, in-chat search.
    v9: call fix (ICE queue client-side), ringing ack, offline-peer notice.
-   v11: G7 Labs service orders saved in state/Postgres, awaiting payment. */
+   v11: G7 Labs service orders saved in state/Postgres, awaiting payment.
+   v12: forgot-password reset codes (hashed, 15 min, attempt limit). The code
+   is emailed only when SMTP_* env vars are configured; otherwise the API
+   says so plainly instead of pretending to send. */
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const net = require('net');
+const tls = require('tls');
 let WebSocketServer;
 try { ({ WebSocketServer } = require('ws')); } catch (e) {
   console.error('Missing dependency "ws". Run: npm install');
@@ -28,10 +33,11 @@ const MAX_FILE_BYTES = 10 * 1024 * 1024; // 10 MB decoded
 const UPLOAD_BODY_LIMIT = 15 * 1024 * 1024; // base64 inflates ~4/3
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
-let db = { seq: { user: 100000000, chat: 500000000, bot: 700000000, msg: 1, order: 1 }, users: [], chats: [], messages: [], bots: [], sessions: [], files: [], orders: [] };
+let db = { seq: { user: 100000000, chat: 500000000, bot: 700000000, msg: 1, order: 1 }, users: [], chats: [], messages: [], bots: [], sessions: [], files: [], orders: [], passwordResets: [] };
 if (fs.existsSync(DB_FILE)) { try { db = Object.assign(db, JSON.parse(fs.readFileSync(DB_FILE, 'utf8'))); } catch (e) { console.error('db parse error', e); } }
 if (!Array.isArray(db.files)) db.files = []; // v3 backward compat
 if (!Array.isArray(db.orders)) db.orders = [];
+if (!Array.isArray(db.passwordResets)) db.passwordResets = [];
 if (!db.seq.order) db.seq.order = 1;
 let saveTimer = null, pgPool = null, pgSaving = Promise.resolve();
 // Storage: DATABASE_URL (Postgres, e.g. Neon/Supabase/Render) = persistent.
@@ -43,7 +49,7 @@ async function initStorage() {
   pgPool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: /localhost|127\.0\.0\.1/.test(process.env.DATABASE_URL) ? false : { rejectUnauthorized: false } });
   await pgPool.query('CREATE TABLE IF NOT EXISTS g7gram_state (id INT PRIMARY KEY, data JSONB NOT NULL)');
   const r = await pgPool.query('SELECT data FROM g7gram_state WHERE id=1');
-  if (r.rows[0]) { db = Object.assign(db, r.rows[0].data); if (!Array.isArray(db.files)) db.files = []; if (!Array.isArray(db.orders)) db.orders = []; if (!db.seq.order) db.seq.order = 1; console.log('Storage: Postgres (loaded existing state)'); }
+  if (r.rows[0]) { db = Object.assign(db, r.rows[0].data); if (!Array.isArray(db.files)) db.files = []; if (!Array.isArray(db.orders)) db.orders = []; if (!Array.isArray(db.passwordResets)) db.passwordResets = []; if (!db.seq.order) db.seq.order = 1; console.log('Storage: Postgres (loaded existing state)'); }
   else { await pgPool.query('INSERT INTO g7gram_state(id,data) VALUES(1,$1)', [JSON.stringify(db)]); console.log('Storage: Postgres (new state)'); }
 }
 function save() { clearTimeout(saveTimer); saveTimer = setTimeout(() => {
@@ -89,6 +95,65 @@ function authUser(req, url) {
   return s ? db.users.find(u => u.id === s.userId) : null;
 }
 function makeSession(user) { const token = 'g7sess_' + rand(32); db.sessions.push({ tokenHash: hash(token), userId: user.id, createdAt: now() }); save(); return token; }
+
+// ---- password reset by emailed code (v12) ----
+// Works only when SMTP is configured via env: SMTP_HOST, SMTP_PORT (587
+// default, 465 = implicit TLS), SMTP_USER, SMTP_PASS, SMTP_FROM.
+// Without them the forgot endpoint answers honestly that email sending
+// still needs setup; the code is never shown in the UI or logged.
+const smtpConfigured = () => !!(process.env.SMTP_HOST && process.env.SMTP_FROM);
+const resetRate = new Map(); // ip|email -> timestamps
+function sendResetEmail(to, code) {
+  return new Promise((resolve, reject) => {
+    const host = process.env.SMTP_HOST, port = Number(process.env.SMTP_PORT || 587);
+    const user = process.env.SMTP_USER || '', pass = process.env.SMTP_PASS || '';
+    const from = process.env.SMTP_FROM;
+    const secure = String(process.env.SMTP_SECURE || '').toLowerCase() === 'true' || port === 465;
+    let sock = secure ? tls.connect({ host, port, servername: host }) : net.connect({ host, port });
+    let buf = '', step = 0, upgraded = secure;
+    const timer = setTimeout(() => { sock.destroy(); reject(new Error('smtp timeout')); }, 15000);
+    const fail = (e) => { clearTimeout(timer); try { sock.destroy(); } catch {} reject(e); };
+    const body = ['From: G7gram <' + from + '>', 'To: ' + to,
+      'Subject: =?UTF-8?B?' + Buffer.from('رمز استرجاع كلمة سر G7gram').toString('base64') + '?=',
+      'Content-Type: text/plain; charset=utf-8', '',
+      'رمز استرجاع كلمة سر حسابك في G7gram هو: ' + code,
+      'الرمز صالح 15 دقيقة. إذا لم تطلب الاسترجاع، تجاهل هذه الرسالة.'].join('\r\n');
+    const steps = [
+      () => 'EHLO g7gram\r\n',
+      (line) => { if (!upgraded && /STARTTLS/i.test(line)) return 'STARTTLS\r\n'; step++; return steps[step](line); },
+      () => { // after STARTTLS reply (or skipped): upgrade then EHLO again
+        if (!upgraded) { upgraded = true; const plain = sock; sock = tls.connect({ socket: plain, servername: host }); bind(); }
+        return 'EHLO g7gram\r\n'; },
+      () => { if (user) return 'AUTH LOGIN\r\n'; step = 7; return steps[6](); },
+      () => Buffer.from(user).toString('base64') + '\r\n',
+      () => Buffer.from(pass).toString('base64') + '\r\n',
+      () => 'MAIL FROM:<' + from + '>\r\n',
+      () => 'RCPT TO:<' + to + '>\r\n',
+      () => 'DATA\r\n',
+      () => body.replace(/\n\./g, '\n..') + '\r\n.\r\n',
+      () => 'QUIT\r\n'
+    ];
+    function bind() {
+      sock.setEncoding('utf8');
+      sock.on('error', fail);
+      sock.on('data', (d) => {
+        buf += d;
+        let i;
+        while ((i = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+          if (/^\d{3}-/.test(line)) continue; // multiline reply continues
+          const code3 = Number(line.slice(0, 3));
+          if (code3 >= 400) return fail(new Error('smtp ' + code3));
+          if (step >= steps.length) { clearTimeout(timer); try { sock.end(); } catch {} return resolve(true); }
+          const cmd = steps[step++](line);
+          if (cmd) sock.write(cmd);
+          if (step >= steps.length) { clearTimeout(timer); try { sock.end(); } catch {} return resolve(true); }
+        }
+      });
+    }
+    bind();
+  });
+}
 const clients = new Map(); // userId -> Set(ws)
 function pushTo(userId, event) { const set = clients.get(userId); if (!set) return 0; const s = JSON.stringify(event); let n = 0; set.forEach(ws => { if (ws.readyState === 1) { ws.send(s); n++; } }); return n; }
 function getOrCreateChat(aId, bId, type = 'private') {
@@ -174,7 +239,7 @@ const server = http.createServer(async (req, res) => {
   const p = url.pathname;
   if (req.method === 'OPTIONS') return send(res, 200, { ok: true });
   try {
-    if (p === '/health') return send(res, 200, { ok: true, app: 'G7gram', version: 11, orders: (db.orders || []).length, filesPersistent: true, users: db.users.length, files: db.files.length,
+    if (p === '/health') return send(res, 200, { ok: true, app: 'G7gram', version: 12, orders: (db.orders || []).length, passwordResetEmail: smtpConfigured(), filesPersistent: true, users: db.users.length, files: db.files.length,
       groups: db.chats.filter(c => c.type === 'group').length, channels: db.chats.filter(c => c.type === 'channel').length, time: now() });
 
     // ---- Bot API (our own system): /bot<token>/getMe | sendMessage | getUpdates
@@ -308,6 +373,49 @@ const server = http.createServer(async (req, res) => {
       const user = db.users.find(u => u.email === email || u.username === email);
       if (!user || !checkPassword(String(b.password || ''), user.passwordHash)) return send(res, 401, { ok: false, error: 'invalid email or password' });
       return send(res, 200, { ok: true, token: makeSession(user), user: pubUser(user, true) });
+    }
+    if (p === '/api/password/forgot' && req.method === 'POST') {
+      const b = await readBody(req, 5000);
+      const email = String(b.email || '').trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return send(res, 400, { ok: false, error: 'valid email required' });
+      if (!smtpConfigured()) return send(res, 503, { ok: false, error: 'email_not_configured',
+        message: 'إرسال رمز الاسترجاع بالإيميل يحتاج تهيئة خدمة بريد على السيرفر (SMTP) بعد. الرمز لا يظهر هنا حمايةً لحسابك.' });
+      const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').split(',')[0].trim();
+      const key = ip + '|' + email, cutoff = Date.now() - 60 * 60 * 1000;
+      const recent = (resetRate.get(key) || []).filter(t => t > cutoff);
+      if (recent.length >= 3) return send(res, 429, { ok: false, error: 'too many reset requests, try later' });
+      recent.push(Date.now()); resetRate.set(key, recent);
+      const user = db.users.find(u => u.email === email);
+      if (user) {
+        const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+        if (!Array.isArray(db.passwordResets)) db.passwordResets = [];
+        db.passwordResets = db.passwordResets.filter(r => r.userId !== user.id && r.expiresAt > Date.now());
+        db.passwordResets.push({ userId: user.id, codeHash: hashPassword(code), expiresAt: Date.now() + 15 * 60 * 1000, attempts: 0, createdAt: now() });
+        save();
+        try { await sendResetEmail(email, code); }
+        catch (e) { console.error('reset email failed:', e.message); } // never log the code
+      }
+      // Same answer whether or not the email is registered.
+      return send(res, 200, { ok: true, message: 'إذا كان هذا الإيميل مسجلاً، وصلك رمز استرجاع من 6 أرقام صالح 15 دقيقة.' });
+    }
+    if (p === '/api/password/reset' && req.method === 'POST') {
+      const b = await readBody(req, 5000);
+      const email = String(b.email || '').trim().toLowerCase();
+      const code = String(b.code || '').trim();
+      if (!b.newPassword || String(b.newPassword).length < 6) return send(res, 400, { ok: false, error: 'password at least 6 chars' });
+      const user = db.users.find(u => u.email === email);
+      const rec = user && (db.passwordResets || []).find(r => r.userId === user.id);
+      if (!user || !rec || rec.expiresAt <= Date.now() || rec.attempts >= 5)
+        return send(res, 400, { ok: false, error: 'invalid or expired reset code' });
+      if (!checkPassword(code, rec.codeHash)) {
+        rec.attempts++; save();
+        return send(res, 400, { ok: false, error: 'invalid or expired reset code' });
+      }
+      user.passwordHash = hashPassword(String(b.newPassword));
+      db.passwordResets = db.passwordResets.filter(r => r.userId !== user.id);
+      db.sessions = db.sessions.filter(s => s.userId !== user.id); // old sessions revoked
+      save();
+      return send(res, 200, { ok: true, message: 'تم تغيير كلمة السر. سجّل دخولك بالكلمة الجديدة.' });
     }
 
     const me = authUser(req, url);
